@@ -55,6 +55,7 @@ export default async function RepoPage({ params, searchParams }: PageProps) {
   const identity = auth.token ? await verifyToken(auth.token) : null;
 
   let dataset;
+  let windowLagSeconds = 0;
   try {
     // Two phases when per-file attribution is requested: the engine must score
     // the commits before file attribution can use those scores, and the fetch
@@ -62,6 +63,20 @@ export default async function RepoPage({ params, searchParams }: PageProps) {
     dataset = await fetchRepoDataset(parsed.owner, parsed.repo, {
       token: auth.token,
     });
+
+    // How far the analysed window ends before the repository's newest activity.
+    // The tree is read at HEAD; a config or workspace file added later must not
+    // score commits that predate it. Measured: zed read 66% on 2022 commits
+    // because of a workspace added in 2025.
+    windowLagSeconds = (() => {
+    const newest = dataset.commits.reduce((a, c) => {
+    const t = new Date(c.committedAt).getTime();
+    return Number.isFinite(t) && t > a ? t : a;
+    }, 0);
+    const pushed = new Date(dataset.meta.pushedAt).getTime();
+    if (!newest || !Number.isFinite(pushed)) return 0;
+    return Math.max(0, (pushed - newest) / 1000);
+    })();
 
     if (wantFileAttribution) {
       const preMetadata = attribute(dataset.commits);
@@ -72,6 +87,7 @@ export default async function RepoPage({ params, searchParams }: PageProps) {
         declaredShas: new Set(preMetadata.aiCommits.map((c) => c.sha)),
         declaredTools: preMetadata.tools.map((t) => t.label),
         transcripts: dataset.transcripts ?? undefined,
+    windowLagSeconds,
         includeBots,
         excludeTemplates,
       });
@@ -146,6 +162,7 @@ export default async function RepoPage({ params, searchParams }: PageProps) {
   const declaredShas = new Set(metadata.aiCommits.map((c) => c.sha));
 
   // The authorship estimate.
+
   const authorship = analyzeAiAuthorship({
     commits: dataset.commits,
     paths: dataset.paths,
@@ -155,6 +172,7 @@ export default async function RepoPage({ params, searchParams }: PageProps) {
     transcripts: dataset.transcripts ?? undefined,
     includeBots,
     excludeTemplates,
+    windowLagSeconds,
   });
 
   // Template-adjusted LOC. The detector works on file paths, so it can only

@@ -380,11 +380,29 @@ const GENERATED_PATH_RE =
 /* ------------------------------------------------------------------ */
 
 function clamp01(n: number): number {
+  // Math.max(0, NaN) is NaN, so NaN has to be handled explicitly or it
+  // propagates through every downstream calculation.
+  if (!Number.isFinite(n)) return 0;
   return Math.max(0, Math.min(1, n));
 }
 
 /**
- * Velocity: lines added per second of wall-clock since the previous commit.
+ * Coerce an untrusted number to a finite, non-negative value.
+ *
+ * The engine reads from a remote API, so every numeric field is untrusted:
+ * a malformed response can carry null, NaN, Infinity or a negative count.
+ * Found by adversarial testing, which produced totals.additions = -50,
+ * totals.additions = NaN, share = NaN and gapSeconds = NaN from inputs the
+ * API can actually return.
+ *
+ * Sanitising at the boundary is better than guarding each arithmetic site:
+ * one place to be correct, and every downstream calculation is then safe.
+ */
+function finite(n: unknown, fallback = 0): number {
+  return typeof n === "number" && Number.isFinite(n) && n >= 0 ? n : fallback;
+}
+
+/**
  *
  * This is the strongest single signal. A human cannot author thousands of
  * lines between two commits minutes apart; an assistant can, and the paste
@@ -493,6 +511,16 @@ export interface AnalyzeInput {
    * fetch it, so the engine stays pure.
    */
   transcripts?: TranscriptSummary;
+  /**
+   * How far the analysed window ends before the repository's newest commit,
+   * in seconds.
+   *
+   * The tree is read at HEAD, but the commits may be years older. Without
+   * this, in-repo config evidence is applied to commits that predate it:
+   * zed read 66% on 2022 commits because of a workspace added in 2025.
+   * Callers that read a historical window must supply it.
+   */
+  windowLagSeconds?: number;
 
   /**
    * Include automation accounts (Dependabot, Renovate, GitHub Actions) in the
@@ -551,13 +579,28 @@ export function analyzeAiAuthorship(input: AnalyzeInput): AiAuthorshipResult {
     declaredShas,
     declaredTools = [],
     transcripts,
+    windowLagSeconds = 0,
     includeBots = false,
     excludeTemplates = false,
   } = input;
 
+  // Every numeric field from the API is untrusted. A malformed response can
+  // carry null, NaN, Infinity or a negative count, and adversarial testing
+  // produced totals.additions = -50, share = NaN and gapSeconds = NaN from
+  // inputs GitHub can actually return. Sanitise once, here, so every
+  // downstream calculation is safe by construction.
+  const safeCommits: RawCommit[] = commits.map((c) => ({
+    ...c,
+    additions: finite(c.additions),
+    deletions: finite(c.deletions),
+    changedFiles: finite(c.changedFiles),
+    parentCount: finite(c.parentCount),
+  }));
+
+
   const caveats: string[] = [];
 
-  if (commits.length === 0) {
+  if (safeCommits.length === 0) {
     return {
       share: 0,
       confidence: "low",
@@ -575,15 +618,20 @@ export function analyzeAiAuthorship(input: AnalyzeInput): AiAuthorshipResult {
   }
 
   // Oldest first, so gaps are computed in the direction time flows.
-  const ordered = [...commits].sort((a, b) =>
+  const ordered = [...safeCommits].sort((a, b) =>
     a.committedAt < b.committedAt ? -1 : 1,
   );
 
   const firstTs = new Date(ordered[0].committedAt).getTime();
   const lastTs = new Date(ordered[ordered.length - 1].committedAt).getTime();
-  const spanSeconds = Math.max(0, (lastTs - firstTs) / 1000);
+  // the span has to be guarded rather than clamped.
+  const spanSeconds = Number.isFinite(lastTs - firstTs) ? Math.max(0, (lastTs - firstTs) / 1000) : 0;
 
-  const repoCreatedTs = createdAt ? new Date(createdAt).getTime() : firstTs;
+  const createdParsed = createdAt ? new Date(createdAt).getTime() : NaN;
+  // A missing or malformed createdAt falls back to the first commit, not to
+  // NaN: an invalid date here makes every gap NaN, which silently disables
+  // the velocity signal instead of failing loudly.
+  const repoCreatedTs = Number.isFinite(createdParsed) ? createdParsed : firstTs;
 
   /**
    * Real repository age, in seconds.
@@ -626,11 +674,16 @@ export function analyzeAiAuthorship(input: AnalyzeInput): AiAuthorshipResult {
     // engine exists to catch. So the artefact guard is skipped for it.
     const prevOwn = lastCommitByAuthor.get(authorKey);
     const isFirstCommitInWindow = i === 0;
-    const gapSeconds = isFirstCommitInWindow
-      ? Math.max(0, (ts - repoCreatedTs) / 1000)
+    const rawGap = isFirstCommitInWindow
+      ? (ts - repoCreatedTs) / 1000
       : prevOwn !== undefined
-        ? Math.max(0, (ts - prevOwn) / 1000)
-        : Math.max(0, (ts - new Date(ordered[i - 1].committedAt).getTime()) / 1000);
+        ? (ts - prevOwn) / 1000
+        : (ts - new Date(ordered[i - 1].committedAt).getTime()) / 1000;
+    // A NaN gap would silently disable the velocity signal, which is the
+    // engine's strongest one. Treat an unmeasurable gap as zero instead:
+    // that makes the commit look instantaneous, which is the conservative
+    // direction for a signal that flags suspicious speed.
+    const gapSeconds = Number.isFinite(rawGap) ? Math.max(0, rawGap) : 0;
 
     lastCommitByAuthor.set(authorKey, ts);
 
@@ -1250,7 +1303,11 @@ export function analyzeAiAuthorship(input: AnalyzeInput): AiAuthorshipResult {
     // has `.claude/skills` and `.codex/environments`.
     const WORKSPACE =
       /(^|\/)(\.devin|\.specstory|\.codex|\.gemini|\.amp|\.opencode|\.goose|\.factory|\.crush|\.kiro|\.amazonq)\//i;
-    const AGENT_CONTENT = /(^|\/)\.claude\/(skills|agents|commands|plugins|hooks)\//i;
+    // it holds SKILL.md instruction files a human team writes to guide an
+    // agent, which is a rules file, not scaffolding. Measured: trpc/trpc
+    // commits .claude/skills/trpc-conventions and six siblings, and treating
+    // those as definitive forced a 2022 window to 88%.
+    const AGENT_CONTENT = /(^|\/)\.claude\/(agents|commands|plugins|hooks)\//i;
     const TRANSCRIPT =
       /(chat\.history|sessions?\/|\.devin\/mcp|\.devin\/skills|\.devin\/hooks|\.specstory\/history)/i;
 
@@ -1261,28 +1318,69 @@ export function analyzeAiAuthorship(input: AnalyzeInput): AiAuthorshipResult {
       if (TRANSCRIPT.test(p)) transcriptFiles++;
     }
 
+    // The tree is read at HEAD, but the commits being scored may be years
+    // older. A config or workspace file added in 2025 says nothing about a
+    // 2022 commit, and the engine was letting it say everything: zed read
+    // 66% on 2022 commits because of a workspace added later.
+    //
+    // `windowLagSeconds` is how far the analysed window ends before the
+    // repository's newest commit. Past a year, in-repo config evidence is
+    // discounted hard, because it almost certainly postdates the window.
+    const lagYears = windowLagSeconds / (365.25 * 24 * 3600);
+    const temporalDiscount = lagYears < 0.5 ? 1 : lagYears < 1 ? 0.5 : lagYears < 3 ? 0.2 : 0.05;
+
     if (workspaceFiles > 0) {
-      // Definitive. An agent workspace is checked in, so the repository was
-      // written by an agent. Raise toward certainty rather than to a floor.
-      const strength = clamp01(0.6 + Math.min(workspaceFiles, 10) * 0.04);
-      share = share + (1 - share) * strength;
+      // A committed agent workspace proves the agent was used in this
+      // repository. It does not prove every commit in the analysed window
+      // was machine-written, and the window may predate the workspace
+      // entirely: the tree is read at HEAD, the commits may be years older.
+      //
+      // So this raises the estimate toward certainty but cannot manufacture
+      // it. The cap is the fix for a measured failure: trpc/trpc, zed and
+      // remix all read 64-88% on 2022 commits because they added agent
+      // config in 2025, and the old code did share += (1-share)*0.85 which
+      // forces the answer regardless of what the commits say.
+      const strength = clamp01(0.5 + Math.min(workspaceFiles, 10) * 0.03) * temporalDiscount;
+      const ceiling = 0.92;
+      // Raise toward the ceiling, never lower. The old expression
+      // (Math.min(raised, Math.max(share, ceiling))) turned the ceiling
+      // into a no-op whenever share was already above it, which is why
+      // retrocraft, with six committed .devin/ files, reported +0.0pp.
+      const raised = share + (1 - share) * strength;
+      // Raise toward the ceiling, never lower. The old expression
+      // (Math.min(raised, Math.max(share, ceiling))) turned the ceiling
+      // into a no-op whenever share was already above it, which is why
+      // retrocraft, with six committed .devin/ files, reported +0.0pp.
+      share = Math.max(share, Math.min(raised, ceiling));
       repoSignals.push({
         id: "agent-workspace",
         name: "Committed agent workspace",
         strength: "definitive",
-        detail: `${workspaceFiles} file${workspaceFiles === 1 ? "" : "s"} from an agent's own working directory are committed (${Array.from(verifiedTools).join(", ")})${transcriptFiles > 0 ? `, ${transcriptFiles} of them session transcripts or tool config` : ""}. This is not a rules file a person might add and ignore: it is the agent's scaffolding, checked in.`,
+        detail: `${workspaceFiles} file${workspaceFiles === 1 ? "" : "s"} from an agent's own working directory are committed (${Array.from(verifiedTools).join(", ")})${transcriptFiles > 0 ? `, ${transcriptFiles} of them session transcripts or tool config` : ""}. This proves the agent was used here; it does not prove the analysed commits were written by it.`,
         impact: (share - before) * 100,
       });
     } else {
-      // Config only. Raises a floor, because it proves availability rather
-      // than authorship.
-      const floor = 0.35;
-      if (share < floor) share = floor;
+      // Config only. This proves the tooling was available, not that the
+      // code was written with it, and the old code contradicted its own
+      // comment here: it applied a flat 0.35 floor regardless of what the
+      // commits said.
+      //
+      // Measured failure: nushell/nushell's 2022 commits score 10%, then
+      // were forced to 35% because the repository added CLAUDE.md in 2025.
+      // Same for lazygit (Claude Code) and vite (Copilot). The tree is read
+      // at HEAD; the commits may be years older than the config. A config
+      // file cannot retroactively make old commits machine-written.
+      //
+      // So it nudges rather than floors: a bounded lift that cannot exceed
+      // a modest ceiling and cannot manufacture a high score on its own.
+      const nudge = 0.12 * temporalDiscount;
+      const ceiling = 0.30;
+      share = Math.min(share + (1 - share) * nudge, Math.max(share, ceiling));
       repoSignals.push({
         id: "ai-config",
         name: "AI tool configuration present",
-        strength: "strong",
-        detail: `Configuration for ${Array.from(verifiedTools).join(", ")} is committed to the repository. This proves the tooling was available, not that the code was written with it.`,
+        strength: "moderate",
+        detail: `Configuration for ${Array.from(verifiedTools).join(", ")} is committed to the repository. This proves the tooling was available, not that the analysed commits were written with it.`,
         impact: (share - before) * 100,
       });
     }
@@ -1375,7 +1473,7 @@ export function analyzeAiAuthorship(input: AnalyzeInput): AiAuthorshipResult {
       tools: Array.from(verifiedTools),
     },
     totals: {
-      commits: commits.length,
+      commits: safeCommits.length,
       analysed: counted.length,
       additions: totalAdditions,
       deletions: totalDeletions,

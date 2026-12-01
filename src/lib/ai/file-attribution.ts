@@ -115,13 +115,17 @@ export function attributeFiles(
         best: { sha: c.sha, subject: c.subject, additions: 0 },
         created: false,
       };
-      cur.weighted += c.score * f.additions;
-      cur.lines += f.additions;
+      // A NaN or out-of-range commit score would poison the file average.
+      const commitScore = Number.isFinite(c.score) ? Math.max(0, Math.min(1, c.score)) : 0;
+      const added = Number.isFinite(f.additions) && f.additions > 0 ? f.additions : 0;
+      if (added === 0) continue;
+      cur.weighted += commitScore * added;
+      cur.lines += added;
       cur.commits += 1;
-      if (f.additions > cur.best.additions) {
+      if (added > cur.best.additions) {
         cur.best = { sha: c.sha, subject: c.subject, additions: f.additions };
       }
-      if (f.status === "added" && c.score >= 0.6) cur.created = true;
+      if (f.status === "added" && commitScore >= 0.6) cur.created = true;
       byPath.set(f.filename, cur);
     }
   }
@@ -148,7 +152,10 @@ export function attributeFiles(
    * an AI repository still reads low. The discount keeps a single tiny commit
    * from claiming the full repository share.
    */
-  const repoShare = options.repoShare ?? 0;
+  // Untrusted: the caller passes a repository share computed elsewhere, and
+  // fuzzing showed NaN and 99 both propagate into file scores (NaN, and 70.9).
+  const rawShare = options.repoShare ?? 0;
+  const repoShare = Number.isFinite(rawShare) ? Math.max(0, Math.min(1, rawShare)) : 0;
 
   const files: FileAuthorship[] = [...byPath.entries()]
     .filter(([, v]) => v.lines > 0)

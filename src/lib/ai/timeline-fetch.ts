@@ -71,8 +71,15 @@ export async function sampleHistory(
     // Ask for commits up to the END of this band, then keep only those at or
     // after its START. Two list calls per band would be exact, but one call
     // plus a filter is enough: the band is wide and the window is small.
-    const batch = await listCommits({ until: upper, limit: perPeriod * 3 });
-    if (batch.length === 0) continue;
+    let batch: RawCommit[];
+    try {
+      batch = await listCommits({ until: upper, limit: perPeriod * 3 });
+    } catch {
+      // One unreadable band should not fail the whole timeline. Skip it, the
+      // same way a sparse band is skipped.
+      continue;
+    }
+    if (!Array.isArray(batch) || batch.length === 0) continue;
 
     const lower = start + (i / periods) * span;
     const inBand = batch

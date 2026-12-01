@@ -138,7 +138,10 @@ export function buildTimelineFromWindows(
       from: usable[0].committedAt,
       to: usable[usable.length - 1].committedAt,
       commits: usable.length,
-      additions: usable.reduce((a, c) => a + c.additions, 0),
+      // Fuzzing showed negative additions flowing straight through to the
+      // period total. The engine sanitises its own copy; this is a separate
+      // rollup over the same untrusted input.
+      additions: usable.reduce((a, c) => a + (Number.isFinite(c.additions) && c.additions > 0 ? c.additions : 0), 0),
       share: result.share,
       confidence: result.confidence,
       result,

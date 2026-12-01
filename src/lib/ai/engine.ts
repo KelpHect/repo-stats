@@ -589,7 +589,19 @@ export function analyzeAiAuthorship(input: AnalyzeInput): AiAuthorshipResult {
   // produced totals.additions = -50, share = NaN and gapSeconds = NaN from
   // inputs GitHub can actually return. Sanitise once, here, so every
   // downstream calculation is safe by construction.
-  const safeCommits: RawCommit[] = commits.map((c) => ({
+  // Deduplicate by SHA before anything else. Paginated fetches can return
+  // the same commit on two pages, and a duplicate was scored twice: the copy
+  // that was not first in the window lost the initial-scaffold signal and
+  // scored 0, dragging the weighted average down. Found by asserting that
+  // duplicating a commit must not change its own score.
+  const seenSha = new Set<string>();
+  const uniqueCommits = commits.filter((c) => {
+    if (!c.sha || seenSha.has(c.sha)) return false;
+    seenSha.add(c.sha);
+    return true;
+  });
+
+  const safeCommits: RawCommit[] = uniqueCommits.map((c) => ({
     ...c,
     additions: finite(c.additions),
     deletions: finite(c.deletions),

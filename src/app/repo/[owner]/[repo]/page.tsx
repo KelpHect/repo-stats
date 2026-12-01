@@ -14,6 +14,7 @@ import { LanguageBar } from "@/components/instrument/language-bar";
 import { AttributionPanel } from "@/components/instrument/attribution-panel";
 import { TranscriptPanel } from "@/components/instrument/transcript-panel";
 import { FileAttributionPanel } from "@/components/instrument/file-attribution-panel";
+import { TimelinePanel } from "@/components/instrument/timeline-panel";
 import { Report } from "@/components/instrument/report";
 import { Reading } from "@/components/instrument/reading";
 import { AnalysisOptions } from "@/components/instrument/analysis-options";
@@ -23,7 +24,7 @@ export const instant = false;
 
 interface PageProps {
   params: Promise<{ owner: string; repo: string }>;
-  searchParams: Promise<{ bots?: string; templates?: string; files?: string }>;
+  searchParams: Promise<{ bots?: string; templates?: string; files?: string; timeline?: string }>;
 }
 
 export async function generateMetadata({ params }: PageProps) {
@@ -44,6 +45,7 @@ export default async function RepoPage({ params, searchParams }: PageProps) {
   const includeBots = options.bots === "1";
   const excludeTemplates = options.templates === "1";
   const wantFileAttribution = options.files === "1";
+  const wantTimeline = options.timeline === "1";
 
   // The route segments are user input. Validate before they reach the API.
   const parsed = parseRepoRef(`${owner}/${repo}`);
@@ -78,6 +80,18 @@ export default async function RepoPage({ params, searchParams }: PageProps) {
         fileAttribution: true,
         repoShare: preScores.share,
         scoredCommits: preScores.commits.map((c) => ({ sha: c.sha, score: c.score })),
+      });
+    }
+
+    if (wantTimeline) {
+      // A separate fetch: the timeline samples history rather than reading
+      // the newest window, so it needs its own requests.
+      dataset = await fetchRepoDataset(parsed.owner, parsed.repo, {
+        token: auth.token,
+        timeline: true,
+        includeBots,
+        excludeTemplates,
+        fileAttribution: wantFileAttribution,
       });
     }
   } catch (e) {
@@ -255,6 +269,16 @@ const adjustedLoc = excludeTemplates
               commitsWithFiles={dataset.fileAttribution.commitsWithFiles}
               commitsFailed={dataset.fileAttribution.commitsFailed}
             />
+          </Reading>
+        )}
+
+        {dataset.timeline && (
+          <Reading
+            label="Timeline"
+            meta={`${dataset.timeline.periods.length} periods`}
+            note="Authorship across the repository's whole history, not one window. Each period is scored the same way the repository is."
+          >
+            <TimelinePanel timeline={dataset.timeline} />
           </Reading>
         )}
 

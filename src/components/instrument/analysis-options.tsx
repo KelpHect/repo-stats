@@ -41,6 +41,7 @@ export function AnalysisOptions({
   const includeBots = params.get("bots") === "1";
   const excludeTemplates = params.get("templates") === "1";
   const wantFiles = params.get("files") === "1";
+  const wantTimeline = params.get("timeline") === "1";
 
   function set(key: string, on: boolean) {
     const next = new URLSearchParams(params.toString());
@@ -89,6 +90,15 @@ export function AnalysisOptions({
           checked={wantFiles}
           disabled={isPending}
           onChange={(v) => set("files", v)}
+        />
+
+        <Toggle
+          id="opt-timeline"
+          label="Timeline"
+          hint="Authorship across the whole history, not one window. Samples six periods across the repository's life and scores each. Costs about six requests."
+          checked={wantTimeline}
+          disabled={isPending}
+          onChange={(v) => set("timeline", v)}
         />
       </div>
 

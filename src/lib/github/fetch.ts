@@ -12,6 +12,8 @@
 
 import { fetchTranscripts } from "@/lib/ai/fetch-transcripts";
 import { fetchCommitFiles } from "@/lib/ai/fetch-file-attribution";
+import { sampleHistory } from "@/lib/ai/timeline-fetch";
+import { buildTimelineFromWindows, type TimelineResult } from "@/lib/ai/timeline";
 import { attributeFiles, attributeDirectories, type FileAuthorship, type DirectoryAuthorship } from "@/lib/ai/file-attribution";
 import type { TranscriptSummary } from "@/lib/ai/transcripts";
 import type { RawCommit } from "@/lib/ai/attribute";
@@ -97,6 +99,11 @@ export interface RepoDataset {
     commitsWithFiles: number;
     commitsFailed: number;
   } | null;
+  /**
+   * Authorship over time, sampled across the repository's whole history.
+   * Opt-in: costs one list request per period.
+   */
+  timeline?: TimelineResult | null;
   /** Why transcripts were unavailable, when they were. */
   transcriptsNote?: string;
   /** Present when live but a sub-request failed. */
@@ -344,6 +351,11 @@ export interface FetchOptions {
    * it is off by default and switched on from the analysis options.
    */
   fileAttribution?: boolean;
+  /** Sample history into periods and score each one. */
+  timeline?: boolean;
+  /** Passed through to the engine for timeline periods. */
+  includeBots?: boolean;
+  excludeTemplates?: boolean;
   /** Commit scores from the engine, so file attribution does not rescore. */
   scoredCommits?: { sha: string; score: number }[];
   /** Repository-level share, used as the prior for files with little history. */
@@ -489,12 +501,90 @@ export async function fetchRepoDataset(
     }
   }
 
+  // Authorship over time. Sampled across the repository's whole life rather
+  // than taken from the newest commits: the newest 300 commits of a busy
+  // repository cover weeks, not years, and a timeline over weeks is not a
+  // timeline. One list request per period.
+  let timeline: TimelineResult | null = null;
+  if (options?.timeline) {
+    try {
+      const sampled = await sampleHistory(
+        async ({ until, limit }) => {
+          const q = new URLSearchParams({
+            per_page: String(Math.min(100, limit)),
+          });
+          if (until) q.set("until", until);
+          const list = await ghFetch<
+            { sha: string; commit: { message: string; author: { name?: string; email?: string; date?: string } | null; committer: { name?: string; email?: string; date?: string } | null }; parents?: unknown[] }[]
+          >(`/repos/${owner}/${repo}/commits?${q.toString()}`, token);
+          if (!Array.isArray(list)) return [];
+          return list.map((c) => ({
+            sha: c.sha,
+            message: c.commit.message,
+            authorName: c.commit.author?.name ?? "Unknown",
+            authorEmail: c.commit.author?.email ?? "",
+            committerName: c.commit.committer?.name ?? "Unknown",
+            committerEmail: c.commit.committer?.email ?? "",
+            committedAt: c.commit.author?.date ?? c.commit.committer?.date ?? "",
+            additions: 0,
+            deletions: 0,
+            changedFiles: 0,
+            parentCount: c.parents?.length ?? 0,
+          }));
+        },
+        meta.created_at,
+        { periods: 6, perPeriod: 40 },
+      );
+
+      if (sampled) {
+        // The list endpoint omits line counts, so fill them in one aliased
+        // GraphQL request per window rather than one REST call per commit.
+        for (const w of sampled.windows) {
+          const parts = w.commits
+            .map((c, i) => `c${i}: object(oid: "${c.sha}") { ... on Commit { oid additions deletions changedFilesIfAvailable } }`)
+            .join(" ");
+          try {
+            const res = await fetch(`${GH_API}/graphql`, {
+              method: "POST",
+              headers: { ...headers(token), "Content-Type": "application/json" },
+              body: JSON.stringify({ query: `query { repository(owner: "${owner}", name: "${repo}") { ${parts} } }` }),
+              next: { revalidate: 300 },
+            });
+            if (res.ok) {
+              const body = (await res.json()) as { data?: { repository?: Record<string, { oid?: string; additions?: number; deletions?: number; changedFilesIfAvailable?: number } | null> } };
+              const repoObj = body.data?.repository ?? {};
+              const bySha = new Map<string, { additions: number; deletions: number; changedFiles: number }>();
+              for (const v of Object.values(repoObj)) {
+                if (v && v.oid) bySha.set(v.oid, { additions: v.additions ?? 0, deletions: v.deletions ?? 0, changedFiles: v.changedFilesIfAvailable ?? 0 });
+              }
+              for (const c of w.commits) {
+                const s = bySha.get(c.sha);
+                if (s) { c.additions = s.additions; c.deletions = s.deletions; c.changedFiles = s.changedFiles; }
+              }
+            }
+          } catch {
+            // A window without stats still scores; it just weighs less.
+          }
+        }
+        timeline = buildTimelineFromWindows(sampled.windows, {
+          periodSize: 40,
+          createdAt: meta.created_at,
+          includeBots: options?.includeBots ?? false,
+          excludeTemplates: options?.excludeTemplates ?? false,
+        });
+      }
+    } catch {
+      timeline = null;
+    }
+  }
+
   return {
     mode: "live",
     fetchedAt: new Date().toISOString(),
     transcripts: transcriptResult.summary,
     transcriptsNote: transcriptResult.reason,
     fileAttribution,
+    timeline,
     meta: {
       owner: meta.owner.login,
       name: meta.name,
@@ -695,6 +785,7 @@ function buildDemoDataset(owner: string, repo: string): RepoDataset {
     transcripts: null,
     transcriptsNote: "Demo data has no committed transcripts.",
     fileAttribution: null,
+    timeline: null,
     meta: {
       owner,
       name: repo,

@@ -152,10 +152,15 @@ httpOnly cookie, never in the client bundle or a URL.
 
 ### OAuth setup
 
-1. GitHub → Settings → Developer settings → OAuth Apps → New OAuth App
-2. Homepage URL: your deployment URL
-3. Callback URL: `https://your-domain/api/auth/oauth/callback`
-4. Set both environment variables in Vercel
+GitHub has no API for creating OAuth apps, so the only automation is the App
+Manifest flow, which this app implements:
+
+1. Visit `/api/auth/oauth/manifest` on your deployment
+2. Approve the app on GitHub (read-only contents and metadata, no write)
+3. Copy the two environment variables it prints
+4. Add them in Vercel and redeploy
+
+The secret is shown once. If you lose it, regenerate it in the app settings.
 
 ## Deploying
 

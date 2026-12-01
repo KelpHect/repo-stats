@@ -1,0 +1,205 @@
+import { connection } from "next/server";
+import { notFound } from "next/navigation";
+import Link from "next/link";
+import { attribute } from "@/lib/ai/attribute";
+import { analyzeAiAuthorship } from "@/lib/ai/engine";
+import { fetchRepoDataset } from "@/lib/github/fetch";
+import { resolveAuth, verifyToken, parseRepoRef } from "@/lib/github/auth";
+import { isOAuthEnabled } from "@/lib/github/oauth";
+import { Masthead } from "@/components/instrument/masthead";
+import { ConnectPanel } from "@/components/instrument/connect-panel";
+import { CommitRiver } from "@/components/instrument/commit-river";
+import { ActivityGrid } from "@/components/instrument/activity-grid";
+import { LanguageBar } from "@/components/instrument/language-bar";
+import { AttributionPanel } from "@/components/instrument/attribution-panel";
+import { Report } from "@/components/instrument/report";
+import { Reading } from "@/components/instrument/reading";
+import { formatInt, formatPercent } from "@/lib/format";
+
+export const instant = false;
+
+interface PageProps {
+  params: Promise<{ owner: string; repo: string }>;
+}
+
+export async function generateMetadata({ params }: PageProps) {
+  const { owner, repo } = await params;
+  return {
+    title: `${owner}/${repo} · Repository Instrument`,
+    description: `Activity, language composition, and AI authorship for ${owner}/${repo}.`,
+  };
+}
+
+export default async function RepoPage({ params }: PageProps) {
+  await connection();
+
+  const { owner, repo } = await params;
+
+  // The route segments are user input. Validate before they reach the API.
+  const parsed = parseRepoRef(`${owner}/${repo}`);
+  if (!parsed) notFound();
+
+  const auth = await resolveAuth();
+  const identity = auth.token ? await verifyToken(auth.token) : null;
+
+  let dataset;
+  try {
+    dataset = await fetchRepoDataset(parsed.owner, parsed.repo, {
+      token: auth.token,
+    });
+  } catch (e) {
+    const message = (e as Error).message;
+    // No synthetic fallback. If the repository cannot be read, the page says
+    // so plainly. Showing demo numbers under a real repository's name would
+    // be worse than showing nothing, and an earlier version did exactly that.
+    return (
+      <main className="mx-auto w-full max-w-[1180px] px-5 sm:px-8 lg:px-10">
+        <header className="pt-8 md:pt-12 pb-6">
+          <Link
+            href="/"
+            className="font-mono text-[11px] text-ink-3 hover:text-ink transition-colors duration-100 underline decoration-rule-strong underline-offset-2"
+          >
+            repository / instrument
+          </Link>
+        </header>
+        <div
+          className="px-4 py-3 rule-t rule-b rule-r"
+          style={{
+            background: "var(--panel)",
+            borderLeftWidth: 2,
+            borderLeftColor: "var(--ai)",
+          }}
+          role="alert"
+        >
+          <h1 className="text-[15px] font-medium text-ink">
+            Could not read {parsed.owner}/{parsed.repo}
+          </h1>
+          <p className="mt-1.5 text-[12px] leading-relaxed text-ink-2 max-w-[62ch]">
+            {message}
+          </p>
+          <p className="mt-2 text-[12px] leading-relaxed text-ink-2">
+            If this repository is private, connect a token with access to it.
+            Otherwise check the name is correct.
+          </p>
+        </div>
+        <div className="mt-6">
+          <Link
+            href="/"
+            className="font-mono text-[11px] text-ink-2 hover:text-ink transition-colors duration-100 underline decoration-rule-strong underline-offset-2"
+          >
+            try another repository
+          </Link>
+        </div>
+      </main>
+    );
+  }
+
+  // Metadata-declared AI, used as a sub-finding inside the engine.
+  const metadata = attribute(dataset.commits);
+  const declaredShas = new Set(metadata.aiCommits.map((c) => c.sha));
+
+  // The authorship estimate.
+  const authorship = analyzeAiAuthorship({
+    commits: dataset.commits,
+    paths: dataset.paths,
+    createdAt: dataset.meta.createdAt,
+    declaredShas,
+    declaredTools: metadata.tools.map((t) => t.label),
+  });
+
+  const totalLoc = dataset.languages.reduce((a, l) => a + l.loc, 0);
+  const totalBytes = dataset.languages.reduce((a, l) => a + l.bytes, 0);
+
+  return (
+    <main className="mx-auto w-full max-w-[1180px] px-5 sm:px-8 lg:px-10">
+      <Masthead
+        meta={dataset.meta}
+        mode={dataset.mode}
+        fetchedAt={dataset.fetchedAt}
+        commitCount={dataset.commits.length}
+        connect={
+          <ConnectPanel
+            initialIdentity={identity}
+            currentRepo={dataset.meta.fullName}
+            oauthEnabled={isOAuthEnabled()}
+          />
+        }
+      />
+
+      {dataset.warnings.length > 0 && (
+        <div className="mb-6 space-y-1">
+          {dataset.warnings.map((w) => (
+            <p key={w} className="font-mono text-[10px] leading-relaxed text-ink-3">
+              {w}
+            </p>
+          ))}
+        </div>
+      )}
+
+      <div className="pb-2">
+        <CommitRiver weeks={dataset.weeks} totalCommits={dataset.commits.length} />
+      </div>
+
+      <div className="mt-2">
+        <Reading
+          label="Activity"
+          meta={`${dataset.weeks.length} weeks`}
+          note="Commits per day across the trailing 53 weeks. Intensity is volume; the amber tick marks days that contain machine-authored commits."
+          first
+        >
+          <ActivityGrid weeks={dataset.weeks} />
+        </Reading>
+
+        <Reading
+          label="Composition"
+          meta={`${dataset.languages.length} languages`}
+          note="Share of the codebase by language. Bytes are reported by GitHub; lines of code are estimated from those bytes at a per-language average."
+        >
+          <LanguageBar languages={dataset.languages} totalLoc={totalLoc} />
+          <p className="mt-3 font-mono text-[10px] text-ink-3 tnum">
+            {formatInt(totalBytes)} bytes total · {formatInt(totalLoc)} lines estimated
+          </p>
+        </Reading>
+
+        <Reading
+          label="Authorship"
+          meta={`${formatInt(authorship.totals.analysed)} commits · ${formatInt(
+            authorship.totals.additions,
+          )} lines`}
+          note="The share of lines written by a machine, computed from how code arrived in the repository. Every commit and every signal is shown, so the number can be checked."
+        >
+          <AttributionPanel result={authorship} />
+        </Reading>
+
+        <Reading
+          label="Report"
+          meta={`${formatPercent(authorship.share, 0)} machine-authored`}
+          note="Every reading the instrument takes, with what it means. Figures describe the analysed window, not all history."
+        >
+          <Report dataset={dataset} attribution={metadata} authorship={authorship} />
+        </Reading>
+      </div>
+
+      <footer className="rule-t mt-4 py-8 flex items-start justify-between gap-6 flex-wrap">
+        <p className="font-mono text-[10px] leading-relaxed text-ink-3 max-w-[62ch]">
+          Readings are derived from the GitHub REST API at request time and cached
+          for five minutes. Authorship is estimated from commit arithmetic and
+          repository structure.{" "}
+          <Link
+            href="/about"
+            className="underline decoration-rule-strong underline-offset-2 hover:text-ink"
+          >
+            How the number is computed
+          </Link>
+          .
+        </p>
+        <Link
+          href="/"
+          className="font-mono text-[10px] text-ink-3 hover:text-ink transition-colors duration-100 underline decoration-rule-strong underline-offset-2"
+        >
+          read another repository
+        </Link>
+      </footer>
+    </main>
+  );
+}

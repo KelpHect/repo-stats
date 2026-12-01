@@ -1,0 +1,215 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+
+@custom-variant dark (&:is(.dark *));
+
+/* ------------------------------------------------------------------ */
+/* Tokens                                                              */
+/* ------------------------------------------------------------------ */
+
+@theme inline {
+  /* Semantic surface */
+  --color-background: var(--paper);
+  --color-foreground: var(--ink);
+  --color-card: var(--panel);
+  --color-card-foreground: var(--ink);
+  --color-popover: var(--panel);
+  --color-popover-foreground: var(--ink);
+  --color-primary: var(--human);
+  --color-primary-foreground: var(--paper);
+  --color-secondary: var(--panel);
+  --color-secondary-foreground: var(--ink);
+  --color-muted: var(--panel);
+  --color-muted-foreground: var(--ink-2);
+  --color-accent: var(--panel);
+  --color-accent-foreground: var(--ink);
+  --color-destructive: var(--ai);
+  --color-border: var(--rule);
+  --color-input: var(--rule);
+  --color-ring: var(--human);
+
+  /* Instrument palette, exposed as utilities */
+  --color-paper: var(--paper);
+  --color-panel: var(--panel);
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-ink-3: var(--ink-3);
+  --color-rule: var(--rule);
+  --color-rule-strong: var(--rule-strong);
+  --color-human: var(--human);
+  --color-ai: var(--ai);
+  --color-ai-text: var(--ai-text);
+  --color-auto: var(--auto);
+  --color-unknown: var(--unknown);
+
+  /* Type */
+  --font-sans: var(--font-archivo);
+  --font-mono: var(--font-plex-mono);
+  --font-heading: var(--font-archivo);
+
+  /* Radius: this design is near-square. Instruments do not have soft corners. */
+  --radius-sm: 1px;
+  --radius-md: 2px;
+  --radius-lg: 2px;
+  --radius-xl: 3px;
+  --radius-2xl: 3px;
+  --radius-3xl: 4px;
+  --radius-4xl: 4px;
+
+  /* Motion tokens. Named here so no component invents its own curve. */
+  --ease-out-strong: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out-strong: cubic-bezier(0.77, 0, 0.175, 1);
+}
+
+:root {
+  /* Primitive */
+  --paper: #e9ece3;
+  --panel: #f2f4ec;
+  --ink: #141a16;
+  --ink-2: #566058;
+  --ink-3: #626c61;
+  --rule: #c7cebf;
+  --rule-strong: #a8b2a2;
+  --human: #1b5e45;
+  --ai: #b26a12;
+  --ai-text: #8a4f0a;
+  --auto: #3d5a73;
+  --unknown: #9aa396;
+
+  --radius: 2px;
+
+  /* Grid cell scale, used by the activity grid */
+  --cell: 11px;
+  --cell-gap: 3px;
+}
+
+.dark {
+  --paper: #10140f;
+  --panel: #171c16;
+  --ink: #e6eae0;
+  --ink-2: #a3ada0;
+  --ink-3: #8b958a;
+  --rule: #2c332b;
+  --rule-strong: #414a3f;
+  --human: #4fbb8c;
+  --ai: #e0a04a;
+  --ai-text: #e8b26a;
+  --auto: #7fa3c4;
+  --unknown: #6b756a;
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+
+  html {
+    @apply font-sans;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  body {
+    background-color: var(--paper);
+    color: var(--ink);
+    font-feature-settings: "ss01" 1;
+  }
+
+  /* Focus is always visible and never removed. */
+  :focus-visible {
+    outline: 2px solid var(--human);
+    outline-offset: 2px;
+    border-radius: 1px;
+  }
+
+  ::selection {
+    background: var(--human);
+    color: var(--paper);
+  }
+
+  /* Tabular figures everywhere numbers are compared. */
+  .tnum {
+    font-variant-numeric: tabular-nums;
+    font-feature-settings: "tnum" 1;
+  }
+
+  /* The one page-load moment: the river draws left to right, once. */
+  @keyframes draw-x {
+    from {
+      transform: scaleX(0);
+    }
+    to {
+      transform: scaleX(1);
+    }
+  }
+
+  @keyframes rise {
+    from {
+      opacity: 0;
+      transform: translateY(6px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  .enter-river {
+    transform-origin: left center;
+    animation: draw-x 900ms var(--ease-out-strong) both;
+  }
+
+  .enter-rise {
+    animation: rise 500ms var(--ease-out-strong) both;
+  }
+
+  /* Reduced motion: keep the meaning, drop the movement. */
+  @media (prefers-reduced-motion: reduce) {
+    .enter-river {
+      animation: none;
+    }
+    .enter-rise {
+      animation: none;
+    }
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
+
+@layer utilities {
+  /* Hairline rules that stay crisp on high-DPI without going grey. */
+  .rule-t {
+    border-top: 1px solid var(--rule);
+  }
+  .rule-b {
+    border-bottom: 1px solid var(--rule);
+  }
+  .rule-l {
+    border-left: 1px solid var(--rule);
+  }
+  .rule-r {
+    border-right: 1px solid var(--rule);
+  }
+
+  /* The margin label used in the left rail. Sentence case, small, secondary. */
+  .rail-label {
+    font-size: 0.6875rem;
+    line-height: 1.3;
+    letter-spacing: 0.01em;
+    color: var(--ink-3);
+  }
+
+  .rail-note {
+    font-size: 0.75rem;
+    line-height: 1.5;
+    color: var(--ink-2);
+    max-width: 34ch;
+  }
+}

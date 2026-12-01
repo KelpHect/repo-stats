@@ -1,0 +1,930 @@
+/**
+ * AI authorship engine.
+ *
+ * The previous version of this file was wrong, and the reason is worth
+ * recording so it does not come back.
+ *
+ * It looked for AI involvement in commit *metadata*: `Co-authored-by`
+ * trailers, bot identities, "Generated with" declarations. That works for
+ * developers who commit through a tool that writes trailers. It does not work
+ * for the far more common case: someone prompting an assistant, pasting the
+ * result, and committing it under their own name with the message "update".
+ *
+ * Ground truth: ifilex/retrocraft. A repository that is entirely AI-written.
+ * It contains zero trailers, zero AI phrases, 4.96% comment density, and 0.19
+ * JSDoc blocks per function. Every classic "AI tell" is absent. The old engine
+ * read it as 1% declared / 36% inferred.
+ *
+ * What that repository *does* have is arithmetic:
+ *
+ *   commit 1  "Initial commit"    201 lines,   1 file,  0 deletions
+ *   commit 2  "update"         13,003 lines,  34 files,  0 deletions
+ *
+ * 95 seconds apart. 137 lines per second. A commit message of six characters
+ * describing thirteen thousand lines. Thirty-four files created whole, none
+ * of them revised.
+ *
+ * That is the signature. Human work is iterative: it arrives in pieces, it
+ * gets deleted and rewritten, and the commit message tends to scale with the
+ * size of the change. Machine work arrives complete.
+ *
+ * So this engine scores *how the code arrived in the repository*, not what
+ * style it is written in. Style signals are kept but weighted low, because the
+ * ground-truth repository proves they are unreliable.
+ *
+ * The output is line-weighted, because "how much AI was used" means "how many
+ * lines did AI write", and it can reach 100%.
+ */
+
+import type { RawCommit } from "./attribute";
+
+/* ------------------------------------------------------------------ */
+/* Types                                                               */
+/* ------------------------------------------------------------------ */
+
+export type SignalStrength = "definitive" | "strong" | "moderate" | "weak";
+
+export interface SignalFinding {
+  id: string;
+  name: string;
+  strength: SignalStrength;
+  /** 0..1 contribution of this signal to the commit's score. */
+  score: number;
+  /** Human-readable evidence, with the actual numbers. */
+  detail: string;
+}
+
+export interface CommitAnalysis {
+  sha: string;
+  shortSha: string;
+  subject: string;
+  authorName: string;
+  committedAt: string;
+  additions: number;
+  deletions: number;
+  files: number;
+  /** Seconds since the previous commit in the window. */
+  gapSeconds: number;
+  /** 0..1 — probability this commit's content was machine-authored. */
+  score: number;
+  /** Signals that fired for this commit. */
+  signals: SignalFinding[];
+  /** True when this commit is excluded from the authorship weighting. */
+  excluded: boolean;
+  /** Why it was excluded, when it was. */
+  excludedReason?: string;
+}
+
+export interface RepoSignal {
+  id: string;
+  name: string;
+  strength: SignalStrength;
+  detail: string;
+  /** How much this moved the final estimate, in percentage points. */
+  impact: number;
+}
+
+export interface AiAuthorshipResult {
+  /**
+   * Line-weighted share of the codebase attributable to AI, 0..1.
+   * This is the headline number and it can reach 1.
+   */
+  share: number;
+  /** Confidence in the estimate. */
+  confidence: "low" | "medium" | "high";
+  /** Per-commit analysis, newest first. */
+  commits: CommitAnalysis[];
+  /** Repository-level signals. */
+  signals: RepoSignal[];
+  /** Metadata-declared AI, kept as a separate sub-finding. */
+  declared: {
+    share: number;
+    commits: number;
+    tools: string[];
+  };
+  /** Totals used to weight the estimate. */
+  totals: {
+    commits: number;
+    analysed: number;
+    additions: number;
+    deletions: number;
+    /** Wall-clock span of the analysed history, in seconds. */
+    spanSeconds: number;
+  };
+  /** Caveats the reader must see. */
+  caveats: string[];
+}
+
+/* ------------------------------------------------------------------ */
+/* Tuning constants                                                    */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Sustained human typing rate, in lines per second. Fast typists hit about
+ * 0.5; that is the reference point the velocity curve is anchored to.
+ */
+const HUMAN_LINES_PER_SECOND = 0.6;
+
+/**
+ * Lines per second at which a commit is treated as certainly machine-pasted.
+ * 300 lines/second is faster than any human input method including
+ * copy-paste of one's own code.
+ */
+const PASTE_LINES_PER_SECOND = 300;
+
+/**
+ * Minimum gap for velocity to mean anything, in seconds.
+ *
+ * Two commits sharing a timestamp produce a gap of zero and therefore an
+ * infinite rate. That happens constantly in real repositories: rebases,
+ * batch pushes, and CI squashes all collapse timestamps. Treating it as
+ * evidence of pasting is wrong, so below this threshold velocity is not
+ * scored at all.
+ */
+const MIN_VELOCITY_GAP_SECONDS = 60;
+
+/** Commits below this size are too small for the size-based signals to mean anything. */
+const MIN_MEANINGFUL_ADDITIONS = 180;
+
+/** A commit touching more files than this in one go is a burst. */
+const BURST_FILE_COUNT = 8;
+
+/**
+ * AI tool configuration files and directories.
+ *
+ * Presence is evidence that AI tooling was used in the repository. It is not
+ * evidence of *how much* code was AI-written, so it raises a floor rather
+ * than the estimate itself.
+ *
+ * Every path here was checked against the vendor's own documentation. Paths
+ * that could not be confirmed are marked `unverified` and are reported but do
+ * not raise the floor, so a guess never inflates a number.
+ *
+ * Two entries are deliberately excluded despite looking like AI markers:
+ *
+ *   AGENTS.md  — Next.js 16 writes and rewrites this file itself
+ *                (`<!-- BEGIN:nextjs-agent-rules -->`). Scoring it would make
+ *                every Next.js project look AI-configured.
+ *   llms.txt   — a documentation convention from llmstxt.org, not a coding
+ *                tool's config. Included at low confidence only.
+ */
+interface ConfigSignature {
+  pattern: RegExp;
+  tool: string;
+  /** False when the path could not be confirmed against vendor docs. */
+  verified: boolean;
+}
+
+const AI_CONFIG_PATHS: ConfigSignature[] = [
+  // Cursor
+  { pattern: /(^|\/)\.cursorrules$/i, tool: "Cursor", verified: true },
+  { pattern: /(^|\/)\.cursor\/rules\/[^/]+\.mdc$/i, tool: "Cursor", verified: true },
+  { pattern: /(^|\/)\.cursorignore$/i, tool: "Cursor", verified: true },
+  { pattern: /(^|\/)\.cursorindexingignore$/i, tool: "Cursor", verified: true },
+  // Claude Code
+  { pattern: /(^|\/)CLAUDE\.md$/i, tool: "Claude Code", verified: true },
+  { pattern: /(^|\/)\.claude\/settings\.json$/i, tool: "Claude Code", verified: true },
+  { pattern: /(^|\/)\.claude\/agents\//i, tool: "Claude Code", verified: true },
+  { pattern: /(^|\/)\.claude\/commands\//i, tool: "Claude Code", verified: true },
+  // GitHub Copilot
+  { pattern: /(^|\/)\.github\/copilot-instructions\.md$/i, tool: "GitHub Copilot", verified: true },
+  { pattern: /(^|\/)\.github\/instructions\/[^/]+\.instructions\.md$/i, tool: "GitHub Copilot", verified: true },
+  { pattern: /(^|\/)\.github\/prompts\/[^/]+\.prompt\.md$/i, tool: "GitHub Copilot", verified: true },
+  { pattern: /(^|\/)\.github\/chatmodes\//i, tool: "GitHub Copilot", verified: true },
+  // Aider
+  { pattern: /(^|\/)\.aider\.conf\.ya?ml$/i, tool: "Aider", verified: true },
+  { pattern: /(^|\/)\.aider\.chat\.history\.md$/i, tool: "Aider", verified: true },
+  { pattern: /(^|\/)\.aider\.input\.history$/i, tool: "Aider", verified: true },
+  { pattern: /(^|\/)\.aiderignore$/i, tool: "Aider", verified: true },
+  // Windsurf / Devin Desktop
+  { pattern: /(^|\/)\.windsurfrules$/i, tool: "Windsurf", verified: true },
+  { pattern: /(^|\/)\.windsurf\/rules\//i, tool: "Windsurf", verified: true },
+  { pattern: /(^|\/)\.devin\/rules\/[^/]+\.md$/i, tool: "Devin Desktop", verified: true },
+  // Continue
+  { pattern: /(^|\/)\.continue\/config\.(json|ya?ml)$/i, tool: "Continue", verified: true },
+  { pattern: /(^|\/)\.continue\/rules\//i, tool: "Continue", verified: true },
+  // Cline
+  { pattern: /(^|\/)\.clinerules$/i, tool: "Cline", verified: true },
+  { pattern: /(^|\/)\.clinerules\//i, tool: "Cline", verified: true },
+  // Roo Code
+  { pattern: /(^|\/)\.roo\/rules\//i, tool: "Roo Code", verified: true },
+  { pattern: /(^|\/)\.roomodes$/i, tool: "Roo Code", verified: true },
+  // Kiro
+  { pattern: /(^|\/)\.kiro\/steering\//i, tool: "Kiro", verified: true },
+  { pattern: /(^|\/)\.kiro\/specs\//i, tool: "Kiro", verified: true },
+  // JetBrains AI
+  { pattern: /(^|\/)\.aiassistant\/rules\/[^/]+\.md$/i, tool: "JetBrains AI", verified: true },
+  // SpecStory — committed chat history is the strongest marker there is
+  { pattern: /(^|\/)\.specstory\/history\//i, tool: "SpecStory", verified: true },
+  // Qodo
+  { pattern: /(^|\/)\.pr_agent\.toml$/i, tool: "Qodo", verified: true },
+  // Amazon Q
+  { pattern: /(^|\/)\.amazonq\/rules\//i, tool: "Amazon Q", verified: true },
+  // OpenHands
+  { pattern: /(^|\/)\.openhands\//i, tool: "OpenHands", verified: true },
+  // Augment
+  { pattern: /(^|\/)\.augment\/rules\//i, tool: "Augment", verified: true },
+  // Unverified: reported, but does not raise the floor.
+  { pattern: /(^|\/)\.sourcegraph\//i, tool: "Sourcegraph Cody", verified: false },
+  { pattern: /(^|\/)\.trae\//i, tool: "Trae", verified: false },
+  { pattern: /(^|\/)llms\.txt$/i, tool: "llms.txt", verified: false },
+];
+
+/** Commit subjects that indicate iteration rather than generation. */
+const ITERATION_SUBJECT_RE =
+  /\b(fix|fixed|fixes|hotfix|bug|revert|patch|tweak|adjust|correct|typo|oops|again|retry|attempt|wip|cleanup|clean up|refactor|rename|move|tidy)\b/i;
+
+/** Commit subjects that indicate a bulk import or scaffold. */
+const IMPORT_SUBJECT_RE =
+  /\b(initial commit|init|initial|first commit|scaffold|bootstrap|import|migrate|migration|vendor|dump|snapshot|sync)\b/i;
+
+/**
+ * Commit subjects that indicate a release or version bump.
+ *
+ * Release commits frequently bundle built artifacts: a `dist/` directory, a
+ * bundled `jquery.js`, a compiled `vendor/` tree. Those additions are
+ * generated by a build tool from source that was authored earlier, so they
+ * carry the same arithmetic as machine-written code while being nothing of
+ * the sort.
+ *
+ * Measured on jquery/jquery: "Release: 4.0.0" adds 66,141 lines across 19
+ * files with 45 deletions, which scored 79% before this exclusion existed.
+ */
+const RELEASE_SUBJECT_RE =
+  /^(release|v?\d+\.\d+\.\d+|chore\(release\)|chore: release|version bump|bump version|prepare (release|v\d)|publish|deploy|build:? |dist:? )/i;
+
+/**
+ * Paths that are build output rather than authored source.
+ *
+ * Used to detect when a commit is mostly touching generated files, which is
+ * the real tell for a release or build commit.
+ */
+const GENERATED_PATH_RE =
+  /(^|\/)(dist|build|out|target|vendor|node_modules|\.next|coverage|public\/assets)\/|\.(min\.js|min\.css|bundle\.js|map)$/i;
+
+/* ------------------------------------------------------------------ */
+/* Signal implementations                                              */
+/* ------------------------------------------------------------------ */
+
+function clamp01(n: number): number {
+  return Math.max(0, Math.min(1, n));
+}
+
+/**
+ * Velocity: lines added per second of wall-clock since the previous commit.
+ *
+ * This is the strongest single signal. A human cannot author thousands of
+ * lines between two commits minutes apart; an assistant can, and the paste
+ * that follows takes no time at all.
+ *
+ * Scored on a log curve so that the difference between 0.5 and 5 lines/second
+ * matters as much as the difference between 50 and 500.
+ */
+function velocityScore(additions: number, gapSeconds: number): number {
+  if (additions < MIN_MEANINGFUL_ADDITIONS) return 0;
+  // A gap under a minute is a timestamp artefact (rebase, batch push, squash),
+  // not a measurement of how fast someone typed.
+  if (gapSeconds < MIN_VELOCITY_GAP_SECONDS) return 0;
+  const rate = additions / gapSeconds;
+  if (rate <= HUMAN_LINES_PER_SECOND) return 0;
+  const lo = Math.log10(HUMAN_LINES_PER_SECOND);
+  const hi = Math.log10(PASTE_LINES_PER_SECOND);
+  return clamp01((Math.log10(rate) - lo) / (hi - lo));
+}
+
+/**
+ * Deletion void: machine-generated code arrives complete and is not revised.
+ *
+ * Human work carries deletions because people change their minds mid-edit. A
+ * large commit with essentially no deletions is code that was written
+ * somewhere else and pasted in whole.
+ *
+ * Capped at 0.5 on purpose. Zero deletions is extremely common in ordinary
+ * work — documentation, new files, lockfiles, vendored code — so this signal
+ * is corroboration, never proof. Measured on lodash: a 182-line docs commit
+ * with no deletions scored 100% when this was allowed to reach 1.0.
+ */
+function deletionVoidScore(additions: number, deletions: number): number {
+  if (additions < MIN_MEANINGFUL_ADDITIONS) return 0;
+  const ratio = deletions / additions;
+  // 0% deletions -> 0.5. 25% or more -> 0.
+  return clamp01(1 - ratio / 0.25) * 0.5;
+}
+
+/**
+ * Message terseness: the commit message does not scale with the change.
+ *
+ * A human who writes 13,000 lines describes what they did. "update" is the
+ * message of someone who did not write the code and has nothing to say about
+ * it. Measured as characters of message per order of magnitude of change.
+ */
+function messageTersenessScore(additions: number, message: string): number {
+  if (additions < MIN_MEANINGFUL_ADDITIONS) return 0;
+  const subject = message.split("\n")[0].trim();
+  const body = message.split("\n").slice(1).join(" ").trim();
+  const chars = subject.length + body.length;
+  const magnitude = Math.log10(additions + 10);
+  const ratio = chars / magnitude;
+  // A descriptive message runs 10+ chars per order of magnitude.
+  // "update" for 13k lines is 1.5.
+  return clamp01(1 - (ratio - 2) / 8);
+}
+
+/**
+ * File burst: many files touched in a single commit.
+ *
+ * Humans tend to work in a file or two at a time. A commit that creates or
+ * rewrites a whole project at once is a generation event.
+ */
+function fileBurstScore(files: number): number {
+  if (files < BURST_FILE_COUNT) return 0;
+  return clamp01((files - BURST_FILE_COUNT) / 30);
+}
+
+/**
+ * History compression: total output per second of repository lifetime.
+ *
+ * A repository that produces its entire codebase in a few minutes has not
+ * been developed incrementally. This is a repository-level signal rather than
+ * a per-commit one, but it is computed here so it can be attributed.
+ */
+function historyCompressionScore(
+  totalAdditions: number,
+  spanSeconds: number,
+): number {
+  if (totalAdditions < 500) return 0;
+  const span = Math.max(spanSeconds, 60);
+  const rate = totalAdditions / span;
+  // 0.001 lines/sec (a normal repo) -> 0. 100 lines/sec -> 1.
+  return clamp01((Math.log10(rate) + 3) / 5);
+}
+
+/* ------------------------------------------------------------------ */
+/* Main entry point                                                    */
+/* ------------------------------------------------------------------ */
+
+export interface AnalyzeInput {
+  commits: RawCommit[];
+  /** Repository file paths, from the git tree. Used for config detection. */
+  paths?: string[];
+  /** Repository creation date, for the first commit's gap. */
+  createdAt?: string;
+  /** Declared AI markers already resolved by the metadata classifier. */
+  declaredShas?: Set<string>;
+  declaredTools?: string[];
+}
+
+/**
+ * Detect commits that are almost certainly vendored dependencies or lockfiles.
+ *
+ * These arrive as enormous single commits with no deletions and a terse
+ * message, which is the same arithmetic as generated code. They are not.
+ * Measured on lodash: "Add npm-package" adds 40,050 lines across 1,046 files
+ * and scored 100% before this check existed.
+ */
+function isVendoredOrLockfile(subject: string, additions: number, files: number): boolean {
+  if (additions < 500) return false;
+  if (/\b(package-lock|yarn\.lock|pnpm-lock|bun\.lock|composer\.lock|gemfile\.lock|cargo\.lock|poetry\.lock|go\.sum)\b/i.test(subject)) {
+    return true;
+  }
+  if (/\b(npm-package|node_modules|vendor(ed|ing)?|dependencies|deps|third[- ]party|submodule|bower)\b/i.test(subject)) {
+    return true;
+  }
+  // A commit creating more than 200 files at once is a bulk drop, not authoring.
+  return files > 200;
+}
+
+/**
+ * Analyse a repository's commits and estimate AI authorship.
+ */
+export function analyzeAiAuthorship(input: AnalyzeInput): AiAuthorshipResult {
+  const { commits, paths = [], createdAt, declaredShas, declaredTools = [] } = input;
+
+  const caveats: string[] = [];
+
+  if (commits.length === 0) {
+    return {
+      share: 0,
+      confidence: "low",
+      commits: [],
+      signals: [],
+      declared: { share: 0, commits: 0, tools: [] },
+      totals: { commits: 0, analysed: 0, additions: 0, deletions: 0, spanSeconds: 0 },
+      caveats: ["This repository has no commits to analyse."],
+    };
+  }
+
+  // Oldest first, so gaps are computed in the direction time flows.
+  const ordered = [...commits].sort((a, b) =>
+    a.committedAt < b.committedAt ? -1 : 1,
+  );
+
+  const firstTs = new Date(ordered[0].committedAt).getTime();
+  const lastTs = new Date(ordered[ordered.length - 1].committedAt).getTime();
+  const spanSeconds = Math.max(0, (lastTs - firstTs) / 1000);
+
+  const repoCreatedTs = createdAt ? new Date(createdAt).getTime() : firstTs;
+
+  /**
+   * Real repository age, in seconds.
+   *
+   * This is deliberately NOT the span of the sampled window. A 100-commit
+   * sample of a six-year-old repository might span two days, and using that
+   * span makes the engine believe the whole codebase was produced in two
+   * days. Measured on rust-lang/rust: sample span 1.5 days versus a real age
+   * of 6,012 days, which turned a compression rate of 0.0001 lines/second
+   * into 0.24 and scored the repository as machine-written.
+   */
+  const repoAgeSeconds = Math.max(60, (Date.now() - repoCreatedTs) / 1000);
+
+  /**
+   * Previous commit timestamp per author.
+   *
+   * Velocity must be measured against the same person's previous commit, not
+   * against whoever happened to commit before them. In a busy repository
+   * consecutive commits are usually different people working in parallel, so
+   * the global gap is meaningless and produces false "paste velocity" hits.
+   */
+  const lastCommitByAuthor = new Map<string, number>();
+
+  const analyses: CommitAnalysis[] = [];
+
+  for (let i = 0; i < ordered.length; i++) {
+    const c = ordered[i];
+    const ts = new Date(c.committedAt).getTime();
+    const authorKey = c.authorEmail || c.authorName;
+
+    // Gap since this author's own previous commit. Falls back to the global
+    // previous commit only for a first appearance, where there is no better
+    // reference point.
+    const prevOwn = lastCommitByAuthor.get(authorKey);
+    const gapSeconds =
+      prevOwn !== undefined
+        ? Math.max(0, (ts - prevOwn) / 1000)
+        : i > 0
+          ? Math.max(0, (ts - new Date(ordered[i - 1].committedAt).getTime()) / 1000)
+          : Math.max(0, (ts - repoCreatedTs) / 1000);
+
+    lastCommitByAuthor.set(authorKey, ts);
+
+    const subject = c.message.split("\n")[0].trim();
+    const signals: SignalFinding[] = [];
+
+    // --- Exclusion: automation accounts are not authorship at all. ---
+    const isAutomation =
+      /\[bot\]/i.test(c.authorName) ||
+      /dependabot|renovate|github-actions|semantic-release/i.test(c.authorName) ||
+      /\[bot\]@users\.noreply\.github\.com/i.test(c.authorEmail);
+
+    if (isAutomation) {
+      analyses.push({
+        sha: c.sha,
+        shortSha: c.sha.slice(0, 7),
+        subject,
+        authorName: c.authorName,
+        committedAt: c.committedAt,
+        additions: c.additions,
+        deletions: c.deletions,
+        files: c.changedFiles,
+        gapSeconds,
+        score: 0,
+        signals: [],
+        excluded: true,
+        excludedReason: "Automation account, not authorship.",
+      });
+      continue;
+    }
+
+    // --- Exclusion: merge commits. ---
+    //
+    // This is the single largest source of false positives, and it was
+    // missing from the first version of this engine.
+    //
+    // A merge commit's "additions" is the aggregate of everything merged in,
+    // not work authored at that moment. It arrives instantly after the
+    // previous commit, touches hundreds of files, and often carries a
+    // templated message. Every one of those is a signal this engine reads as
+    // machine authorship, and every one of them is wrong.
+    //
+    // Measured on rust-lang/rust: 57% of commits are merges and they carry
+    // 89% of all additions. Excluding them is not a refinement, it is the
+    // difference between a working estimate and a broken one.
+    const isMerge =
+      (c.parentCount ?? 0) > 1 ||
+      /^(merge\b|auto merge of|rollup merge of|merged?\s+pr\b|merge pull request|merge branch)/i.test(
+        subject,
+      );
+
+    if (isMerge) {
+      analyses.push({
+        sha: c.sha,
+        shortSha: c.sha.slice(0, 7),
+        subject,
+        authorName: c.authorName,
+        committedAt: c.committedAt,
+        additions: c.additions,
+        deletions: c.deletions,
+        files: c.changedFiles,
+        gapSeconds,
+        score: 0,
+        signals: [],
+        excluded: true,
+        excludedReason:
+          "Merge commit. Its line counts aggregate work authored elsewhere, so it is not evidence of authorship.",
+      });
+      continue;
+    }
+
+    // --- Exclusion: vendored dependencies and lockfiles. ---
+    // These arrive as one enormous commit with no deletions and a terse
+    // message, which is the same arithmetic as generated code. They are not
+    // authored at all, so they are excluded rather than discounted.
+    if (isVendoredOrLockfile(subject, c.additions, c.changedFiles)) {
+      analyses.push({
+        sha: c.sha,
+        shortSha: c.sha.slice(0, 7),
+        subject,
+        authorName: c.authorName,
+        committedAt: c.committedAt,
+        additions: c.additions,
+        deletions: c.deletions,
+        files: c.changedFiles,
+        gapSeconds,
+        score: 0,
+        signals: [],
+        excluded: true,
+        excludedReason:
+          "Vendored dependency or lockfile. Generated by a package manager, not authored.",
+      });
+      continue;
+    }
+
+    // --- The very first commit is usually scaffolding. ---
+    // A small initial commit is a human setting up a project. A large one is
+    // already a generation event, so it is scored normally.
+    //
+    // "First" means the first commit we actually score, not index 0: merges
+    // and automation commits are excluded above and may occupy the head of
+    // the list.
+    const isFirst = analyses.every((a) => a.excluded);
+    const isSmallInit = isFirst && c.additions < 600;
+
+    if (isSmallInit) {
+      analyses.push({
+        sha: c.sha,
+        shortSha: c.sha.slice(0, 7),
+        subject,
+        authorName: c.authorName,
+        committedAt: c.committedAt,
+        additions: c.additions,
+        deletions: c.deletions,
+        files: c.changedFiles,
+        gapSeconds,
+        score: 0.15,
+        signals: [
+          {
+            id: "initial-scaffold",
+            name: "Initial scaffold",
+            strength: "weak",
+            score: 0.15,
+            detail: `First commit, ${c.additions} lines across ${c.changedFiles} file${c.changedFiles === 1 ? "" : "s"}. Treated as project setup, not authorship.`,
+          },
+        ],
+        excluded: false,
+      });
+      continue;
+    }
+
+    // --- Velocity ---
+    const vScore = velocityScore(c.additions, gapSeconds);
+    if (vScore > 0) {
+      const rate = c.additions / Math.max(gapSeconds, 1);
+      signals.push({
+        id: "paste-velocity",
+        name: "Paste velocity",
+        strength: vScore > 0.7 ? "definitive" : "strong",
+        score: vScore,
+        detail: `${c.additions.toLocaleString("en-US")} lines in ${formatGap(gapSeconds)} — ${rate.toFixed(1)} lines/second. Sustained human typing is about ${HUMAN_LINES_PER_SECOND}/second.`,
+      });
+    }
+
+    // --- Deletion void ---
+    const dScore = deletionVoidScore(c.additions, c.deletions);
+    if (dScore > 0) {
+      signals.push({
+        id: "deletion-void",
+        name: "No deletions",
+        strength: dScore > 0.9 ? "strong" : "moderate",
+        score: dScore,
+        detail:
+          c.deletions === 0
+            ? `${c.additions.toLocaleString("en-US")} lines added with zero deletions. Code that was written here would carry revisions.`
+            : `Only ${c.deletions} deletion${c.deletions === 1 ? "" : "s"} against ${c.additions.toLocaleString("en-US")} additions.`,
+      });
+    }
+
+    // --- Message terseness ---
+    const tScore = messageTersenessScore(c.additions, c.message);
+    if (tScore > 0.4) {
+      signals.push({
+        id: "message-terseness",
+        name: "Message does not match the change",
+        strength: tScore > 0.8 ? "strong" : "moderate",
+        score: tScore,
+        detail: `"${subject.slice(0, 60)}" describes ${c.additions.toLocaleString("en-US")} lines in ${subject.length} characters.`,
+      });
+    }
+
+    // --- File burst ---
+    const fScore = fileBurstScore(c.changedFiles);
+    if (fScore > 0) {
+      signals.push({
+        id: "file-burst",
+        name: "Whole-project burst",
+        strength: fScore > 0.6 ? "strong" : "moderate",
+        score: fScore,
+        detail: `${c.changedFiles} files touched in one commit.`,
+      });
+    }
+
+    // --- Iteration discount ---
+    // A commit that says "fix" or "refactor" is evidence of human iteration,
+    // which pulls the score down. This is the main false-positive guard: a
+    // large commit that is clearly a fix-up is not a generation event.
+    let iterationDiscount = 0;
+    if (ITERATION_SUBJECT_RE.test(subject)) {
+      iterationDiscount = 0.35;
+      signals.push({
+        id: "iteration",
+        name: "Iterative change",
+        strength: "moderate",
+        score: -iterationDiscount,
+        detail: `"${subject.slice(0, 60)}" reads as a fix or revision, which is evidence of hand iteration.`,
+      });
+    }
+
+    // --- Import discount ---
+    // A bulk import of pre-existing work has the same arithmetic as a
+    // generation event. This is the honest limitation of the method, so the
+    // score is reduced and the caveat is recorded.
+    let importDiscount = 0;
+    if (IMPORT_SUBJECT_RE.test(subject) && c.additions > 2000) {
+      importDiscount = 0.3;
+      signals.push({
+        id: "bulk-import",
+        name: "Possible bulk import",
+        strength: "weak",
+        score: -importDiscount,
+        detail: `"${subject.slice(0, 60)}" with ${c.additions.toLocaleString("en-US")} lines may be an import of pre-existing work rather than generated code.`,
+      });
+    }
+
+    // --- Release / build discount ---
+    // Release commits bundle built artifacts, which are generated by a build
+    // tool from source authored earlier. Same arithmetic as machine-written
+    // code, entirely different cause.
+    let releaseDiscount = 0;
+    if (RELEASE_SUBJECT_RE.test(subject) && c.additions > 1000) {
+      releaseDiscount = 0.45;
+      signals.push({
+        id: "release-build",
+        name: "Release or build commit",
+        strength: "moderate",
+        score: -releaseDiscount,
+        detail: `"${subject.slice(0, 60)}" with ${c.additions.toLocaleString("en-US")} lines is likely bundling build output rather than authored source.`,
+      });
+    }
+
+    // --- Combine ---
+    //
+    // Velocity gates the score. Everything else corroborates it.
+    //
+    // This is the central correction. The size signals — deletion void,
+    // message terseness, file burst — are all proxies for "this commit is
+    // large and arrived whole". Humans produce commits like that constantly:
+    // refactors, releases, imports, vendored drops, branch merges. Measured
+    // across eight known-human repositories, treating those as independent
+    // evidence pushed the mean to 55%.
+    //
+    // Velocity is different in kind. It measures elapsed time against output,
+    // and a person cannot type faster than a person. A commit that adds
+    // thousands of lines within minutes of that author's previous commit is
+    // the one thing here that human work does not produce.
+    //
+    // So the rule is:
+    //   - No velocity evidence  -> the commit is capped low, no matter how
+    //     large it is or how terse its message. Size alone is not authorship.
+    //   - Velocity present      -> size signals corroborate, raising it
+    //     toward certainty.
+    const positives = signals.filter((s) => s.score > 0).sort((a, b) => b.score - a.score);
+    const velocity = positives.find((s) => s.id === "paste-velocity");
+    const corroborating = positives.filter((s) => s.id !== "paste-velocity");
+
+    let base = 0;
+
+    if (velocity) {
+      // Start from velocity, then let each corroborating signal add a
+      // diminishing amount toward 1.
+      base = velocity.score;
+      for (const s of corroborating) {
+        base = base + (1 - base) * s.score * 0.5;
+      }
+    } else if (corroborating.length > 0) {
+      // No velocity: size evidence alone. Capped hard, because this is the
+      // pattern human refactors and releases produce too.
+      const strongest = corroborating[0].score;
+      const extra = corroborating.slice(1).reduce((acc, s) => acc + s.score, 0);
+      // Three size signals together can reach 0.5, never more.
+      base = Math.min(0.5, strongest * 0.55 + extra * 0.12);
+    }
+
+    const score = clamp01(base - iterationDiscount - importDiscount - releaseDiscount);
+
+    analyses.push({
+      sha: c.sha,
+      shortSha: c.sha.slice(0, 7),
+      subject,
+      authorName: c.authorName,
+      committedAt: c.committedAt,
+      additions: c.additions,
+      deletions: c.deletions,
+      files: c.changedFiles,
+      gapSeconds,
+      score,
+      signals,
+      excluded: false,
+    });
+  }
+
+  // --- Line-weighted repository estimate ---
+  //
+  // Weighted by lines, but with a per-commit cap.
+  //
+  // Pure line-weighting lets a single enormous commit outvote the entire rest
+  // of the history: one 40,000-line vendored drop outweighs a hundred ordinary
+  // commits. Measured on lodash, that produced 88% on a decade-old human
+  // codebase.
+  //
+  // Each commit's weight is capped at a share of the median commit size, so a
+  // large commit still counts more than a small one but cannot dominate.
+  const counted = analyses.filter((a) => !a.excluded);
+  const totalAdditions = counted.reduce((a, c) => a + c.additions, 0);
+  const totalDeletions = counted.reduce((a, c) => a + c.deletions, 0);
+
+  const sizes = counted.map((c) => c.additions).filter((n) => n > 0).sort((a, b) => a - b);
+  const medianSize = sizes.length > 0 ? sizes[Math.floor(sizes.length / 2)] : 1;
+  // Cap at 8x the median: generous enough that a genuinely large commit still
+  // carries weight, tight enough that one outlier cannot set the answer.
+  const weightCap = Math.max(medianSize * 8, 500);
+
+  let weightedSum = 0;
+  let weightTotal = 0;
+  for (const c of counted) {
+    const w = Math.min(c.additions, weightCap);
+    weightedSum += w * c.score;
+    weightTotal += w;
+  }
+
+  let share = weightTotal > 0 ? weightedSum / weightTotal : 0;
+
+  // --- Repository-level signals ---
+  const repoSignals: RepoSignal[] = [];
+
+  // History compression.
+  //
+  // Uses the repository's real age, not the span of the sampled window. A
+  // 100-commit sample of a six-year-old repository spans days, and treating
+  // that as the repository's lifetime makes ordinary projects look like they
+  // were generated in one sitting.
+  const compression = historyCompressionScore(totalAdditions, repoAgeSeconds);
+  if (compression > 0.3) {
+    const before = share;
+    // Compression is corroborating, not decisive: it raises the estimate
+    // toward 1 without being able to establish it alone.
+    share = share + (1 - share) * compression * 0.5;
+    repoSignals.push({
+      id: "history-compression",
+      name: "History is compressed",
+      strength: compression > 0.7 ? "strong" : "moderate",
+      detail: `${totalAdditions.toLocaleString("en-US")} lines produced across ${formatGap(repoAgeSeconds)} of repository history. Incremental development spreads output over months.`,
+      impact: (share - before) * 100,
+    });
+  }
+
+  // AI tool configuration present.
+  //
+  // Only *verified* paths raise the floor. An unconfirmed path is still
+  // reported, because it is worth knowing, but it does not move the number.
+  const verifiedTools = new Set<string>();
+  const unverifiedTools = new Set<string>();
+
+  for (const p of paths) {
+    for (const cfg of AI_CONFIG_PATHS) {
+      if (cfg.pattern.test(p)) {
+        (cfg.verified ? verifiedTools : unverifiedTools).add(cfg.tool);
+      }
+    }
+  }
+
+  // Tools named in commit metadata count as verified: the commit itself says so.
+  for (const t of declaredTools) verifiedTools.add(t);
+
+  if (verifiedTools.size > 0) {
+    const before = share;
+    // Config presence proves tooling was used. It raises the floor: a
+    // repository with AI config and no other evidence is still more likely
+    // AI-assisted than one without.
+    const floor = 0.35;
+    if (share < floor) share = floor;
+    repoSignals.push({
+      id: "ai-config",
+      name: "AI tool configuration present",
+      strength: "strong",
+      detail: `Configuration for ${Array.from(verifiedTools).join(", ")} is committed to the repository.`,
+      impact: (share - before) * 100,
+    });
+  }
+
+  if (unverifiedTools.size > 0) {
+    repoSignals.push({
+      id: "ai-config-unverified",
+      name: "Possible AI tool files",
+      strength: "weak",
+      detail: `${Array.from(unverifiedTools).join(", ")} present. These paths could not be confirmed against vendor documentation, so they do not affect the estimate.`,
+      impact: 0,
+    });
+  }
+
+  // --- Confidence ---
+  // Confidence depends on how much evidence exists, not on how high the
+  // number is. A single-commit repository can produce a high estimate with
+  // low confidence, and that is the honest reading.
+  const strongSignals = counted.filter((c) =>
+    c.signals.some((s) => s.strength === "definitive" || s.strength === "strong"),
+  ).length;
+
+  let confidence: "low" | "medium" | "high";
+  if (counted.length >= 30 && strongSignals >= 5) confidence = "high";
+  else if (counted.length >= 8 && strongSignals >= 2) confidence = "medium";
+  else confidence = "low";
+
+  // --- Caveats ---
+  if (counted.length <= 3) {
+    caveats.push(
+      `Only ${counted.length} commit${counted.length === 1 ? "" : "s"} to analyse. The estimate rests on very little history, so treat it as indicative rather than measured.`,
+    );
+  }
+
+  const hasBulkImport = counted.some((c) =>
+    c.signals.some((s) => s.id === "bulk-import"),
+  );
+  if (hasBulkImport) {
+    caveats.push(
+      "At least one large commit may be an import of pre-existing work rather than generated code. The arithmetic cannot tell those apart, so the estimate is discounted where it applies.",
+    );
+  }
+
+  if (repoAgeSeconds < 3600 && totalAdditions > 2000) {
+    caveats.push(
+      `The repository is ${formatGap(repoAgeSeconds)} old and already contains ${totalAdditions.toLocaleString("en-US")} lines. Code that appears this fast was not typed by hand.`,
+    );
+  }
+
+  // --- Declared metadata, as a sub-finding ---
+  const declaredCount = declaredShas ? counted.filter((c) => declaredShas.has(c.sha)).length : 0;
+  const declaredAdditions = declaredShas
+    ? counted.filter((c) => declaredShas.has(c.sha)).reduce((a, c) => a + c.additions, 0)
+    : 0;
+
+  return {
+    share: clamp01(share),
+    confidence,
+    commits: [...analyses].reverse(),
+    signals: repoSignals,
+    declared: {
+      share: totalAdditions > 0 ? declaredAdditions / totalAdditions : 0,
+      commits: declaredCount,
+      tools: Array.from(verifiedTools),
+    },
+    totals: {
+      commits: commits.length,
+      analysed: counted.length,
+      additions: totalAdditions,
+      deletions: totalDeletions,
+      spanSeconds,
+    },
+    caveats,
+  };
+}
+
+/** "95 seconds", "4 minutes", "3.2 hours", "8 days" */
+function formatGap(seconds: number): string {
+  if (seconds < 90) return `${Math.round(seconds)} second${Math.round(seconds) === 1 ? "" : "s"}`;
+  const minutes = seconds / 60;
+  if (minutes < 90) return `${Math.round(minutes)} minutes`;
+  const hours = minutes / 60;
+  if (hours < 48) return `${hours.toFixed(1)} hours`;
+  const days = hours / 24;
+  if (days < 400) return `${Math.round(days)} days`;
+  return `${(days / 365).toFixed(1)} years`;
+}

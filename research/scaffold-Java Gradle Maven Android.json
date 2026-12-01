@@ -82,9 +82,9 @@
       "confidence": "medium"
     },
     {
-      "pattern": "(^|/)bin(/|$)",
+      "pattern": "^bin/|^[^/]+/bin/",
       "label": "Eclipse Java/ADT compiled output staging folder",
-      "confidence": "medium"
+      "confidence": "high"
     },
     {
       "pattern": "(^|/)out(/|$)",

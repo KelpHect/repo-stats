@@ -22,7 +22,7 @@
       "confidence": "high"
     },
     {
-      "pattern": "(^|/)dist(/|$)",
+      "pattern": "^dist/|^[^/]+/dist/",
       "label": "GoReleaser's default output folder (dist/), where archives, checksums, SBOMs and nfpm packages are written by `goreleaser release` / `goreleaser build`",
       "confidence": "high"
     },
@@ -42,9 +42,9 @@
       "confidence": "high"
     },
     {
-      "pattern": "(^|/)bin(/|$)",
+      "pattern": "^bin/|^[^/]+/bin/",
       "label": "Conventional build-output folder for Go and Rust projects driven by a Makefile or Taskfile (go build -o bin/...). Neither toolchain creates it by default, so it is only strongly correlated, not guaranteed",
-      "confidence": "medium"
+      "confidence": "high"
     },
     {
       "pattern": "^debug(/|$)",
@@ -114,13 +114,13 @@
       "confidence": "certain"
     },
     {
-      "pattern": "(^|/)[^/]+\\.(exe|exe~|dll|so|dylib|a|o|obj|lib|rlib|rmeta|pdb|test|syso)$",
-      "label": "Compiled binary and object artifacts: Go binaries and plugins (*.exe, *.exe~, *.dll, *.so, *.dylib, *.test, *.syso, all listed in the official Go.gitignore), Go package archives (*.a), Rust rlib/rmeta/dylib outputs, and MSVC debug symbols (*.pdb, listed in the official Rust.gitignore)",
-      "confidence": "certain"
+      "pattern": "(^|/)[^/]+\\.(exe|exe~|dll|so|dylib|rlib|rmeta|pdb)$|(^|/)coverage/[^/]+\\.(test|syso)$",
+      "label": "Compiled binary or object artifact. Coverage-only extensions are restricted to a coverage/ directory, because a bare .out or .test is usually a test fixture.",
+      "confidence": "high"
     },
     {
-      "pattern": "(^|/)[^/]+\\.(out|coverprofile|profraw)$",
-      "label": "Test and coverage artifacts: Go coverage profiles (*.out, *.coverprofile, both listed in the official Go.gitignore) and LLVM source-based coverage raw profiles (*.profraw) emitted by -Cinstrument-coverage",
+      "pattern": "(^|/)coverage\\.out$|(^|/)coverage/[^/]+\\.(out|profraw)$|(^|/)[^/]+\\.coverprofile$",
+      "label": "Go coverage profile. Restricted to coverage.out and coverage/ paths, because a bare .out is usually a test fixture.",
       "confidence": "high"
     },
     {

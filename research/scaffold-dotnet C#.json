@@ -7,14 +7,14 @@
       "confidence": "certain"
     },
     {
-      "pattern": "(^|/)bin/",
+      "pattern": "^bin/|^[^/]+/bin/",
       "label": "MSBuild binary output root, listed as `[Bb]in/` in the official `dotnet new gitignore`; `bin/` is a generic name shared with Go and shell-script layouts, hence high rather than certain",
       "confidence": "high"
     },
     {
-      "pattern": "(^|/)obj/",
+      "pattern": "^obj/|^[^/]+/obj/",
       "label": "MSBuild intermediate output, listed as `[Oo]bj/` in the official .gitignore: project.assets.json, *.nuget.g.props/targets, AssemblyInfo.cs, GlobalUsings.g.cs, and the .g.cs emitted by the Razor, gRPC, WPF and WinForms code generators",
-      "confidence": "certain"
+      "confidence": "high"
     },
     {
       "pattern": "(^|/)artifacts/(bin|obj|publish|package)/",

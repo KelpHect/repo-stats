@@ -2,9 +2,9 @@
   "ecosystem": "Vite and React ecosystems",
   "directories": [
     {
-      "pattern": "(^|/)dist/",
+      "pattern": "^dist/|^[^/]+/dist/",
       "label": "Vite production build output (build.outDir defaults to 'dist' and is emptied on every build)",
-      "confidence": "certain"
+      "confidence": "high"
     },
     {
       "pattern": "(^|/)dist-ssr/",

@@ -12,6 +12,7 @@ import { CommitRiver } from "@/components/instrument/commit-river";
 import { ActivityGrid } from "@/components/instrument/activity-grid";
 import { LanguageBar } from "@/components/instrument/language-bar";
 import { AttributionPanel } from "@/components/instrument/attribution-panel";
+import { TranscriptPanel } from "@/components/instrument/transcript-panel";
 import { Report } from "@/components/instrument/report";
 import { Reading } from "@/components/instrument/reading";
 import { AnalysisOptions } from "@/components/instrument/analysis-options";
@@ -112,6 +113,7 @@ export default async function RepoPage({ params, searchParams }: PageProps) {
     createdAt: dataset.meta.createdAt,
     declaredShas,
     declaredTools: metadata.tools.map((t) => t.label),
+    transcripts: dataset.transcripts ?? undefined,
     includeBots,
     excludeTemplates,
   });
@@ -199,6 +201,21 @@ const adjustedLoc = excludeTemplates
           note="The share of lines written by a machine, computed from how code arrived in the repository. Every commit and every signal is shown, so the number can be checked."
         >
           <AttributionPanel result={authorship} />
+        </Reading>
+
+        <Reading
+          label="Models"
+          meta={
+            dataset.transcripts
+              ? `${formatInt(dataset.transcripts.agentTurns)} turns · ${dataset.transcripts.models.length} model${dataset.transcripts.models.length === 1 ? "" : "s"}`
+              : "no committed transcripts"
+          }
+          note="Read from committed assistant transcripts. Unlike the authorship estimate above, this is not inferred: each turn names the model that wrote it."
+        >
+          <TranscriptPanel
+            summary={dataset.transcripts}
+            note={dataset.transcriptsNote}
+          />
         </Reading>
 
         <Reading

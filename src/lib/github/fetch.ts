@@ -10,6 +10,8 @@
  * The token is read server-side only. It never reaches the client.
  */
 
+import { fetchTranscripts } from "@/lib/ai/fetch-transcripts";
+import type { TranscriptSummary } from "@/lib/ai/transcripts";
 import type { RawCommit } from "@/lib/ai/attribute";
 import { fetchCommits, ANONYMOUS_COMMIT_CAP } from "./commits";
 import { summarizeTemplates, type TemplateSummary } from "@/lib/ai/templates";
@@ -78,6 +80,13 @@ export interface RepoDataset {
    * for each. Computed always, applied only when the reader opts in.
    */
   templates: TemplateSummary;
+  /**
+   * Model-level attribution parsed from committed chat transcripts, when the
+   * repository commits them. This is evidence, not an estimate.
+   */
+  transcripts: TranscriptSummary | null;
+  /** Why transcripts were unavailable, when they were. */
+  transcriptsNote?: string;
   /** Present when live but a sub-request failed. */
   warnings: string[];
 }
@@ -385,6 +394,34 @@ export async function fetchRepoDataset(
     }))
     .sort((a, b) => b.bytes - a.bytes);
 
+  // Committed chat transcripts, when the repository has them. This is the only
+  // evidence in the whole pipeline that names the model rather than inferring
+  // that a machine was involved, so it is worth the extra requests. Bounded to
+  // the newest files, and a failure here never fails the page.
+  const transcriptResult = await fetchTranscripts(
+    async () => {
+      const t = await ghFetch<{ tree: { path: string; type: string; size?: number }[] }>(
+        `/repos/${owner}/${repo}/git/trees/${meta.default_branch}?recursive=1`,
+        token,
+      );
+      return t.tree;
+    },
+    async (path) => {
+      try {
+        const f = await ghFetch<{ content?: string; encoding?: string }>(
+          `/repos/${owner}/${repo}/contents/${path}?ref=${meta.default_branch}`,
+          token,
+        );
+        if (f.content && f.encoding === "base64") {
+          return Buffer.from(f.content, "base64").toString("utf8");
+        }
+      } catch {
+        // A single unreadable transcript is not worth a warning.
+      }
+      return null;
+    },
+  );
+
   // Which shas are declared AI, for the calendar split.
   const { classifyCommit } = await import("@/lib/ai/attribute");
   const aiShas = new Set(
@@ -394,6 +431,8 @@ export async function fetchRepoDataset(
   return {
     mode: "live",
     fetchedAt: new Date().toISOString(),
+    transcripts: transcriptResult.summary,
+    transcriptsNote: transcriptResult.reason,
     meta: {
       owner: meta.owner.login,
       name: meta.name,
@@ -591,6 +630,8 @@ function buildDemoDataset(owner: string, repo: string): RepoDataset {
   return {
     mode: "demo",
     fetchedAt: new Date().toISOString(),
+    transcripts: null,
+    transcriptsNote: "Demo data has no committed transcripts.",
     meta: {
       owner,
       name: repo,

@@ -68,6 +68,7 @@
  */
 
 import type { RawCommit } from "./attribute";
+import type { TranscriptSummary } from "./transcripts";
 
 /* ------------------------------------------------------------------ */
 /* Types                                                               */
@@ -484,6 +485,16 @@ export interface AnalyzeInput {
   declaredShas?: Set<string>;
   declaredTools?: string[];
   /**
+   * Model-level attribution parsed from committed chat transcripts.
+   *
+   * This is the only input that is evidence rather than inference: a
+   * committed .specstory/history file names the model that wrote each turn.
+   * Supplied by the caller after fetching and parsing; the engine does not
+   * fetch it, so the engine stays pure.
+   */
+  transcripts?: TranscriptSummary;
+
+  /**
    * Include automation accounts (Dependabot, Renovate, GitHub Actions) in the
    * analysis. Default false: they are not authorship, and counting them
    * inflates the line totals with dependency bumps nobody wrote.
@@ -539,6 +550,7 @@ export function analyzeAiAuthorship(input: AnalyzeInput): AiAuthorshipResult {
     createdAt,
     declaredShas,
     declaredTools = [],
+    transcripts,
     includeBots = false,
     excludeTemplates = false,
   } = input;
@@ -1369,6 +1381,7 @@ export function analyzeAiAuthorship(input: AnalyzeInput): AiAuthorshipResult {
       deletions: totalDeletions,
       spanSeconds,
     },
+    ...(transcripts ? { transcripts } : {}),
     caveats,
     bots,
   };

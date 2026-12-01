@@ -15,7 +15,7 @@ interface AnalysisOptionsProps {
 /**
  * Analysis options.
  *
- * Two toggles that change what is counted, not how it is scored:
+ * Three options. The first two change what is counted, not how it is scored:
  *
  *   Include automation — off by default. Dependabot and CI commits are not
  *   authorship, and including them adds lines nobody wrote.
@@ -40,6 +40,7 @@ export function AnalysisOptions({
 
   const includeBots = params.get("bots") === "1";
   const excludeTemplates = params.get("templates") === "1";
+  const wantFiles = params.get("files") === "1";
 
   function set(key: string, on: boolean) {
     const next = new URLSearchParams(params.toString());
@@ -79,6 +80,15 @@ export function AnalysisOptions({
           checked={excludeTemplates}
           disabled={templateCount === 0 || isPending}
           onChange={(v) => set("templates", v)}
+        />
+
+        <Toggle
+          id="opt-files"
+          label="Per-file attribution"
+          hint="Names which files are machine-written, not just the repository total. Costs about eight seconds: it reads the file list of every commit."
+          checked={wantFiles}
+          disabled={isPending}
+          onChange={(v) => set("files", v)}
         />
       </div>
 

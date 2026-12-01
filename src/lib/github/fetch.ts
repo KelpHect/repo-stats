@@ -11,6 +11,8 @@
  */
 
 import { fetchTranscripts } from "@/lib/ai/fetch-transcripts";
+import { fetchCommitFiles } from "@/lib/ai/fetch-file-attribution";
+import { attributeFiles, attributeDirectories, type FileAuthorship, type DirectoryAuthorship } from "@/lib/ai/file-attribution";
 import type { TranscriptSummary } from "@/lib/ai/transcripts";
 import type { RawCommit } from "@/lib/ai/attribute";
 import { fetchCommits, ANONYMOUS_COMMIT_CAP } from "./commits";
@@ -85,6 +87,16 @@ export interface RepoDataset {
    * repository commits them. This is evidence, not an estimate.
    */
   transcripts: TranscriptSummary | null;
+  /**
+   * Per-file authorship. Only computed when the caller opts in, because it
+   * costs one REST detail call per commit (~8s for a 100-commit window).
+   */
+  fileAttribution?: {
+    files: FileAuthorship[];
+    directories: DirectoryAuthorship[];
+    commitsWithFiles: number;
+    commitsFailed: number;
+  } | null;
   /** Why transcripts were unavailable, when they were. */
   transcriptsNote?: string;
   /** Present when live but a sub-request failed. */
@@ -327,6 +339,15 @@ export interface FetchOptions {
    * real repository's name is a lie, and it was a bug in an earlier version.
    */
   demo?: boolean;
+  /**
+   * Compute per-file authorship. Costs one REST detail call per commit, so
+   * it is off by default and switched on from the analysis options.
+   */
+  fileAttribution?: boolean;
+  /** Commit scores from the engine, so file attribution does not rescore. */
+  scoredCommits?: { sha: string; score: number }[];
+  /** Repository-level share, used as the prior for files with little history. */
+  repoShare?: number;
 }
 
 export async function fetchRepoDataset(
@@ -428,11 +449,52 @@ export async function fetchRepoDataset(
     commits.map((c) => classifyCommit(c)).filter((c) => c.declared).map((c) => c.sha),
   );
 
+  // Per-file authorship. Deliberately opt-in: it costs one REST detail call
+  // per commit, about 8s for a 100-commit window with 8-way concurrency.
+  // The caller supplies the scores the engine already produced, so nothing is
+  // scored twice.
+  let fileAttribution: RepoDataset["fileAttribution"] = null;
+  if (options?.fileAttribution && options.scoredCommits && options.scoredCommits.length > 0) {
+    try {
+      const scoreBySha = new Map(options.scoredCommits.map((s) => [s.sha, s.score]));
+      const { commits: withFiles, failed } = await fetchCommitFiles(
+        commits
+          .filter((c) => (c.parentCount ?? 0) <= 1)
+          .map((c) => ({
+            sha: c.sha,
+            subject: c.message.split("\n")[0],
+            score: scoreBySha.get(c.sha) ?? 0,
+          })),
+        async (sha) => {
+          try {
+            return await ghFetch<{ files?: { filename: string; additions: number; deletions: number; status?: string }[] }>(
+              `/repos/${owner}/${repo}/commits/${sha}`,
+              token,
+            );
+          } catch {
+            return null;
+          }
+        },
+        { concurrency: 8 },
+      );
+      const attr = attributeFiles(withFiles, { repoShare: options.repoShare ?? 0 });
+      fileAttribution = {
+        files: attr.files,
+        directories: attributeDirectories(attr.files),
+        commitsWithFiles: attr.commitsWithFiles,
+        commitsFailed: failed,
+      };
+    } catch {
+      fileAttribution = null;
+    }
+  }
+
   return {
     mode: "live",
     fetchedAt: new Date().toISOString(),
     transcripts: transcriptResult.summary,
     transcriptsNote: transcriptResult.reason,
+    fileAttribution,
     meta: {
       owner: meta.owner.login,
       name: meta.name,
@@ -632,6 +694,7 @@ function buildDemoDataset(owner: string, repo: string): RepoDataset {
     fetchedAt: new Date().toISOString(),
     transcripts: null,
     transcriptsNote: "Demo data has no committed transcripts.",
+    fileAttribution: null,
     meta: {
       owner,
       name: repo,

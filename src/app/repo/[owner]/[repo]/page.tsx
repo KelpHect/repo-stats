@@ -13,6 +13,7 @@ import { ActivityGrid } from "@/components/instrument/activity-grid";
 import { LanguageBar } from "@/components/instrument/language-bar";
 import { AttributionPanel } from "@/components/instrument/attribution-panel";
 import { TranscriptPanel } from "@/components/instrument/transcript-panel";
+import { FileAttributionPanel } from "@/components/instrument/file-attribution-panel";
 import { Report } from "@/components/instrument/report";
 import { Reading } from "@/components/instrument/reading";
 import { AnalysisOptions } from "@/components/instrument/analysis-options";
@@ -22,7 +23,7 @@ export const instant = false;
 
 interface PageProps {
   params: Promise<{ owner: string; repo: string }>;
-  searchParams: Promise<{ bots?: string; templates?: string }>;
+  searchParams: Promise<{ bots?: string; templates?: string; files?: string }>;
 }
 
 export async function generateMetadata({ params }: PageProps) {
@@ -42,6 +43,7 @@ export default async function RepoPage({ params, searchParams }: PageProps) {
   // Both default to off. See analysis-options.tsx for why.
   const includeBots = options.bots === "1";
   const excludeTemplates = options.templates === "1";
+  const wantFileAttribution = options.files === "1";
 
   // The route segments are user input. Validate before they reach the API.
   const parsed = parseRepoRef(`${owner}/${repo}`);
@@ -52,9 +54,32 @@ export default async function RepoPage({ params, searchParams }: PageProps) {
 
   let dataset;
   try {
+    // Two phases when per-file attribution is requested: the engine must score
+    // the commits before file attribution can use those scores, and the fetch
+    // is what produces the commits. So fetch, score, then attribute.
     dataset = await fetchRepoDataset(parsed.owner, parsed.repo, {
       token: auth.token,
     });
+
+    if (wantFileAttribution) {
+      const preMetadata = attribute(dataset.commits);
+      const preScores = analyzeAiAuthorship({
+        commits: dataset.commits,
+        paths: dataset.paths,
+        createdAt: dataset.meta.createdAt,
+        declaredShas: new Set(preMetadata.aiCommits.map((c) => c.sha)),
+        declaredTools: preMetadata.tools.map((t) => t.label),
+        transcripts: dataset.transcripts ?? undefined,
+        includeBots,
+        excludeTemplates,
+      });
+      dataset = await fetchRepoDataset(parsed.owner, parsed.repo, {
+        token: auth.token,
+        fileAttribution: true,
+        repoShare: preScores.share,
+        scoredCommits: preScores.commits.map((c) => ({ sha: c.sha, score: c.score })),
+      });
+    }
   } catch (e) {
     const message = (e as Error).message;
     // No synthetic fallback. If the repository cannot be read, the page says
@@ -217,6 +242,21 @@ const adjustedLoc = excludeTemplates
             note={dataset.transcriptsNote}
           />
         </Reading>
+
+        {dataset.fileAttribution && (
+          <Reading
+            label="Files"
+            meta={`${formatInt(dataset.fileAttribution.files.length)} files attributed`}
+            note="Which files, not just how many lines. A file scores high when most of its lines arrived in commits the engine read as machine-shaped."
+          >
+            <FileAttributionPanel
+              files={dataset.fileAttribution.files}
+              directories={dataset.fileAttribution.directories}
+              commitsWithFiles={dataset.fileAttribution.commitsWithFiles}
+              commitsFailed={dataset.fileAttribution.commitsFailed}
+            />
+          </Reading>
+        )}
 
         <Reading
           label="Report"

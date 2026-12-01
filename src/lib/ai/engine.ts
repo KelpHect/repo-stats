@@ -113,6 +113,15 @@ export interface AiAuthorshipResult {
   };
   /** Caveats the reader must see. */
   caveats: string[];
+  /**
+   * Automation commits found, by kind. Always populated, whether or not they
+   * were included in the estimate, so the UI can show what was skipped.
+   */
+  bots: {
+    total: number;
+    additions: number;
+    byKind: Record<BotKind, number>;
+  };
 }
 
 /* ------------------------------------------------------------------ */
@@ -372,6 +381,30 @@ export interface AnalyzeInput {
   /** Declared AI markers already resolved by the metadata classifier. */
   declaredShas?: Set<string>;
   declaredTools?: string[];
+  /**
+   * Include automation accounts (Dependabot, Renovate, GitHub Actions) in the
+   * analysis. Default false: they are not authorship, and counting them
+   * inflates the line totals with dependency bumps nobody wrote.
+   */
+  includeBots?: boolean;
+  /**
+   * Exclude template and boilerplate lines from the LOC figures. Default
+   * false, because it requires a template detector and a wrong guess is worse
+   * than no guess. When enabled, the report says how much was excluded.
+   */
+  excludeTemplates?: boolean;
+}
+
+/** Which kind of automation a commit came from, for the display toggle. */
+export type BotKind = "dependabot" | "github-actions" | "renovate" | "other-bot";
+
+export function classifyBot(name: string, email: string): BotKind | null {
+  const s = `${name} ${email}`;
+  if (/dependabot/i.test(s)) return "dependabot";
+  if (/github-actions/i.test(s)) return "github-actions";
+  if (/renovate/i.test(s)) return "renovate";
+  if (/\[bot\]/i.test(name) || /\[bot\]@/i.test(email)) return "other-bot";
+  return null;
 }
 
 /**
@@ -398,7 +431,15 @@ function isVendoredOrLockfile(subject: string, additions: number, files: number)
  * Analyse a repository's commits and estimate AI authorship.
  */
 export function analyzeAiAuthorship(input: AnalyzeInput): AiAuthorshipResult {
-  const { commits, paths = [], createdAt, declaredShas, declaredTools = [] } = input;
+  const {
+    commits,
+    paths = [],
+    createdAt,
+    declaredShas,
+    declaredTools = [],
+    includeBots = false,
+    excludeTemplates = false,
+  } = input;
 
   const caveats: string[] = [];
 
@@ -411,6 +452,11 @@ export function analyzeAiAuthorship(input: AnalyzeInput): AiAuthorshipResult {
       declared: { share: 0, commits: 0, tools: [] },
       totals: { commits: 0, analysed: 0, additions: 0, deletions: 0, spanSeconds: 0 },
       caveats: ["This repository has no commits to analyse."],
+      bots: {
+        total: 0,
+        additions: 0,
+        byKind: { dependabot: 0, "github-actions": 0, renovate: 0, "other-bot": 0 },
+      },
     };
   }
 
@@ -470,13 +516,17 @@ export function analyzeAiAuthorship(input: AnalyzeInput): AiAuthorshipResult {
     const subject = c.message.split("\n")[0].trim();
     const signals: SignalFinding[] = [];
 
-    // --- Exclusion: automation accounts are not authorship at all. ---
+    // --- Exclusion: automation accounts. ---
+    //
+    // Dependabot, Renovate, GitHub Actions and release bots are not
+    // authorship. They are excluded from the estimate by default, and can be
+    // excluded from the *display* too via the toggle.
     const isAutomation =
       /\[bot\]/i.test(c.authorName) ||
       /dependabot|renovate|github-actions|semantic-release/i.test(c.authorName) ||
       /\[bot\]@users\.noreply\.github\.com/i.test(c.authorEmail);
 
-    if (isAutomation) {
+    if (isAutomation && !includeBots) {
       analyses.push({
         sha: c.sha,
         shortSha: c.sha.slice(0, 7),
@@ -790,6 +840,32 @@ export function analyzeAiAuthorship(input: AnalyzeInput): AiAuthorshipResult {
   // --- Repository-level signals ---
   const repoSignals: RepoSignal[] = [];
 
+  // --- Automation rollup ---
+  // Counted from the raw commit list, not from `analyses`, so this is correct
+  // whether or not bots were included in the estimate.
+  const bots: AiAuthorshipResult["bots"] = {
+    total: 0,
+    additions: 0,
+    byKind: { dependabot: 0, "github-actions": 0, renovate: 0, "other-bot": 0 },
+  };
+  for (const c of commits) {
+    const kind = classifyBot(c.authorName, c.authorEmail);
+    if (!kind) continue;
+    bots.total += 1;
+    bots.additions += c.additions;
+    bots.byKind[kind] += 1;
+  }
+
+  if (bots.total > 0 && !includeBots) {
+    const parts = Object.entries(bots.byKind)
+      .filter(([, n]) => n > 0)
+      .map(([k, n]) => `${n} ${k}`)
+      .join(", ");
+    caveats.push(
+      `${bots.total} automation commit${bots.total === 1 ? "" : "s"} excluded from the estimate (${parts}). These are dependency bumps and CI output, not authorship.`,
+    );
+  }
+
   // History compression.
   //
   // Uses the repository's real age, not the span of the sampled window. A
@@ -914,6 +990,7 @@ export function analyzeAiAuthorship(input: AnalyzeInput): AiAuthorshipResult {
       spanSeconds,
     },
     caveats,
+    bots,
   };
 }
 

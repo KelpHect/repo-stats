@@ -12,6 +12,7 @@
 
 import type { RawCommit } from "@/lib/ai/attribute";
 import { fetchCommits, ANONYMOUS_COMMIT_CAP } from "./commits";
+import { summarizeTemplates, type TemplateSummary } from "@/lib/ai/templates";
 
 export interface RepoMeta {
   owner: string;
@@ -72,6 +73,11 @@ export interface RepoDataset {
    * detect committed AI tool configuration (.cursorrules, CLAUDE.md, etc).
    */
   paths: string[];
+  /**
+   * Template and boilerplate files detected in the tree, with the evidence
+   * for each. Computed always, applied only when the reader opts in.
+   */
+  templates: TemplateSummary;
   /** Present when live but a sub-request failed. */
   warnings: string[];
 }
@@ -410,6 +416,7 @@ export async function fetchRepoDataset(
     commits,
     weeks: buildWeeks(commits, aiShas),
     paths,
+    templates: summarizeTemplates(paths),
     warnings,
   };
 }
@@ -606,6 +613,7 @@ function buildDemoDataset(owner: string, repo: string): RepoDataset {
     languages,
     commits,
     weeks: buildWeeks(commits, aiShas),
+    templates: summarizeTemplates([]),
     paths: [
       ".gitignore",
       "package.json",

@@ -14,12 +14,14 @@ import { LanguageBar } from "@/components/instrument/language-bar";
 import { AttributionPanel } from "@/components/instrument/attribution-panel";
 import { Report } from "@/components/instrument/report";
 import { Reading } from "@/components/instrument/reading";
+import { AnalysisOptions } from "@/components/instrument/analysis-options";
 import { formatInt, formatPercent } from "@/lib/format";
 
 export const instant = false;
 
 interface PageProps {
   params: Promise<{ owner: string; repo: string }>;
+  searchParams: Promise<{ bots?: string; templates?: string }>;
 }
 
 export async function generateMetadata({ params }: PageProps) {
@@ -30,10 +32,15 @@ export async function generateMetadata({ params }: PageProps) {
   };
 }
 
-export default async function RepoPage({ params }: PageProps) {
+export default async function RepoPage({ params, searchParams }: PageProps) {
   await connection();
 
   const { owner, repo } = await params;
+  const options = await searchParams;
+
+  // Both default to off. See analysis-options.tsx for why.
+  const includeBots = options.bots === "1";
+  const excludeTemplates = options.templates === "1";
 
   // The route segments are user input. Validate before they reach the API.
   const parsed = parseRepoRef(`${owner}/${repo}`);
@@ -105,9 +112,20 @@ export default async function RepoPage({ params }: PageProps) {
     createdAt: dataset.meta.createdAt,
     declaredShas,
     declaredTools: metadata.tools.map((t) => t.label),
+    includeBots,
+    excludeTemplates,
   });
 
-  const totalLoc = dataset.languages.reduce((a, l) => a + l.loc, 0);
+  // Template-adjusted LOC. The detector works on file paths, so it can only
+// estimate a proportion, not exact lines. That proportion is applied to the
+// language totals and the result is labelled as adjusted.
+const templateFileCount = dataset.templates.files.length;
+const templateShare =
+  dataset.templates.examined > 0 ? templateFileCount / dataset.templates.examined : 0;
+const totalLoc = dataset.languages.reduce((a, l) => a + l.loc, 0);
+const adjustedLoc = excludeTemplates
+  ? Math.round(totalLoc * (1 - templateShare))
+  : totalLoc;
   const totalBytes = dataset.languages.reduce((a, l) => a + l.bytes, 0);
 
   return (
@@ -155,10 +173,22 @@ export default async function RepoPage({ params }: PageProps) {
           meta={`${dataset.languages.length} languages`}
           note="Share of the codebase by language. Bytes are reported by GitHub; lines of code are estimated from those bytes at a per-language average."
         >
-          <LanguageBar languages={dataset.languages} totalLoc={totalLoc} />
+          <LanguageBar languages={dataset.languages} totalLoc={adjustedLoc} />
           <p className="mt-3 font-mono text-[10px] text-ink-3 tnum">
-            {formatInt(totalBytes)} bytes total · {formatInt(totalLoc)} lines estimated
+            {formatInt(totalBytes)} bytes total · {formatInt(adjustedLoc)} lines
+            {excludeTemplates ? " after excluding template" : " estimated"}
+            {excludeTemplates && totalLoc !== adjustedLoc && (
+              <> · {formatInt(totalLoc - adjustedLoc)} template lines removed</>
+            )}
           </p>
+
+          <div className="mt-5 pt-4 rule-t">
+            <AnalysisOptions
+              botCount={authorship.bots.total}
+              templateCount={templateFileCount}
+              fileCount={dataset.templates.examined}
+            />
+          </div>
         </Reading>
 
         <Reading

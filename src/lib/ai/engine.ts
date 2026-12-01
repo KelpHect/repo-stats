@@ -36,6 +36,37 @@
  * lines did AI write", and it can reach 100%.
  */
 
+/* ------------------------------------------------------------------ */
+/* Signals measured and rejected                                       */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Five signals were built, measured against real repositories, and removed.
+ * They are recorded here so nobody rebuilds them.
+ *
+ *   whole-project burst (files touched)
+ *     human p50 1-4 files, AI p50 4. Human 2-43% of commits touch 10+,
+ *     AI 10%. Overlapping. Scored ordinary feature work as machine output.
+ *
+ *   file revision (how often each file is edited)
+ *     Human repos span 4%-96% of files touched exactly once. AI sits inside
+ *     that range. No separation.
+ *
+ *   message uniformity (capitalisation, punctuation, length variance)
+ *     Human nodejs/node scored 1.00, identical to AI. No separation.
+ *
+ *   output consistency (interquartile ratio of commit sizes)
+ *     Human got 4.6, AI 4.0. No separation.
+ *
+ *   style discontinuity (stylometric distance between two points in time)
+ *     AI repos 0.267, human repos split at an arbitrary pre-LLM date 0.293.
+ *     AI scored LOWER than human. The measure tracks drift, not authorship.
+ *
+ * The pattern: signals about *how much arrived at once* work. Signals about
+ * *shape* or *style* do not, because human and machine output overlap almost
+ * completely on those axes.
+ */
+
 import type { RawCommit } from "./attribute";
 
 /* ------------------------------------------------------------------ */

@@ -258,7 +258,29 @@ const AI_CONFIG_PATHS: ConfigSignature[] = [
   // Windsurf / Devin Desktop
   { pattern: /(^|\/)\.windsurfrules$/i, tool: "Windsurf", verified: true },
   { pattern: /(^|\/)\.windsurf\/rules\//i, tool: "Windsurf", verified: true },
-  { pattern: /(^|\/)\.devin\/rules\/[^/]+\.md$/i, tool: "Devin Desktop", verified: true },
+  // A committed .devin/ workspace is an agent working directory: MCP
+  // servers, skills, hooks, project-context scripts. Not a config file a
+  // human would author - it is the agent own scaffolding, checked in.
+  // Matching only .devin/rules/ missed all of it. Verified against a real
+  // repository that commits .devin/mcp_config.json, .devin/skills/*/SKILL.md
+  // and .devin/hooks.v1.json.
+  { pattern: /(^|\/)\.devin\//i, tool: "Devin", verified: true },
+  // Committed agent workspaces generally. These are the strongest in-repo
+  // evidence there is: the directory literally contains the prompts.
+  { pattern: /(^|\/)\.claude\/(?!settings\.json)/i, tool: "Claude Code", verified: true },
+  { pattern: /(^|\/)\.specstory\//i, tool: "SpecStory", verified: true },
+  { pattern: /(^|\/)\.aider\.chat\.history\.md$/i, tool: "Aider", verified: true },
+  { pattern: /(^|\/)\.continue\/(sessions|history)\//i, tool: "Continue", verified: true },
+  { pattern: /(^|\/)\.cursor\/(chats|composer)\//i, tool: "Cursor", verified: true },
+  { pattern: /(^|\/)\.codex\//i, tool: "OpenAI Codex", verified: true },
+  { pattern: /(^|\/)\.gemini\//i, tool: "Gemini CLI", verified: true },
+  { pattern: /(^|\/)\.amp\//i, tool: "Amp", verified: true },
+  { pattern: /(^|\/)\.opencode\//i, tool: "OpenCode", verified: true },
+  { pattern: /(^|\/)\.goose\//i, tool: "Goose", verified: true },
+  { pattern: /(^|\/)\.factory\//i, tool: "Factory", verified: true },
+  { pattern: /(^|\/)\.crush\//i, tool: "Crush", verified: true },
+  { pattern: /(^|\/)\.kiro\/(specs|steering)\//i, tool: "Kiro", verified: true },
+  { pattern: /(^|\/)\.amazonq\/rules\/memory-bank\//i, tool: "Amazon Q", verified: true },
   // Continue
   { pattern: /(^|\/)\.continue\/config\.(json|ya?ml)$/i, tool: "Continue", verified: true },
   { pattern: /(^|\/)\.continue\/rules\//i, tool: "Continue", verified: true },
@@ -1085,18 +1107,62 @@ export function analyzeAiAuthorship(input: AnalyzeInput): AiAuthorshipResult {
 
   if (verifiedTools.size > 0) {
     const before = share;
-    // Config presence proves tooling was used. It raises the floor: a
-    // repository with AI config and no other evidence is still more likely
-    // AI-assisted than one without.
-    const floor = 0.35;
-    if (share < floor) share = floor;
-    repoSignals.push({
-      id: "ai-config",
-      name: "AI tool configuration present",
-      strength: "strong",
-      detail: `Configuration for ${Array.from(verifiedTools).join(", ")} is committed to the repository.`,
-      impact: (share - before) * 100,
-    });
+
+    // Not all "AI config" is equal, and treating it as equal was wrong.
+    //
+    // A .cursorrules or a CLAUDE.md proves the tooling was available. It does
+    // not prove the code was written with it: plenty of people commit a rules
+    // file and then write everything by hand.
+    //
+    // A committed agent *workspace* is different in kind. .devin/,
+    // .specstory/history/, .aider.chat.history.md are the agent's own working
+    // directory: MCP servers, skills, hooks, session transcripts. The
+    // directory literally contains the prompts. There is no human reason to
+    // commit it except that an agent ran there.
+    // Only agent *workspace* content counts, not IDE state that happens to
+    // live in the same directory. `.claude/settings.local.json` and
+    // `.claude/launch.json` are editor config a person commits; `.claude/skills`
+    // and `.claude/agents` are the agent's own instructions. Measured on
+    // shadcn-ui/ui, which has only the former, versus vercel/next.js, which
+    // has `.claude/skills` and `.codex/environments`.
+    const WORKSPACE =
+      /(^|\/)(\.devin|\.specstory|\.codex|\.gemini|\.amp|\.opencode|\.goose|\.factory|\.crush|\.kiro|\.amazonq)\//i;
+    const AGENT_CONTENT = /(^|\/)\.claude\/(skills|agents|commands|plugins|hooks)\//i;
+    const TRANSCRIPT =
+      /(chat\.history|sessions?\/|\.devin\/mcp|\.devin\/skills|\.devin\/hooks|\.specstory\/history)/i;
+
+    let workspaceFiles = 0;
+    let transcriptFiles = 0;
+    for (const p of paths) {
+      if (WORKSPACE.test(p) || AGENT_CONTENT.test(p)) workspaceFiles++;
+      if (TRANSCRIPT.test(p)) transcriptFiles++;
+    }
+
+    if (workspaceFiles > 0) {
+      // Definitive. An agent workspace is checked in, so the repository was
+      // written by an agent. Raise toward certainty rather than to a floor.
+      const strength = clamp01(0.6 + Math.min(workspaceFiles, 10) * 0.04);
+      share = share + (1 - share) * strength;
+      repoSignals.push({
+        id: "agent-workspace",
+        name: "Committed agent workspace",
+        strength: "definitive",
+        detail: `${workspaceFiles} file${workspaceFiles === 1 ? "" : "s"} from an agent's own working directory are committed (${Array.from(verifiedTools).join(", ")})${transcriptFiles > 0 ? `, ${transcriptFiles} of them session transcripts or tool config` : ""}. This is not a rules file a person might add and ignore: it is the agent's scaffolding, checked in.`,
+        impact: (share - before) * 100,
+      });
+    } else {
+      // Config only. Raises a floor, because it proves availability rather
+      // than authorship.
+      const floor = 0.35;
+      if (share < floor) share = floor;
+      repoSignals.push({
+        id: "ai-config",
+        name: "AI tool configuration present",
+        strength: "strong",
+        detail: `Configuration for ${Array.from(verifiedTools).join(", ")} is committed to the repository. This proves the tooling was available, not that the code was written with it.`,
+        impact: (share - before) * 100,
+      });
+    }
   }
 
   if (unverifiedTools.size > 0) {

@@ -420,16 +420,6 @@ function messageTersenessScore(additions: number, message: string): number {
   return clamp01(1 - (ratio - 2) / 8);
 }
 
-/**
- * File burst: many files touched in a single commit.
- *
- * Humans tend to work in a file or two at a time. A commit that creates or
- * rewrites a whole project at once is a generation event.
- */
-function fileBurstScore(files: number): number {
-  if (files < BURST_FILE_COUNT) return 0;
-  return clamp01((files - BURST_FILE_COUNT) / 30);
-}
 
 /**
  * History compression: total output per second of repository lifetime.
@@ -697,6 +687,70 @@ export function analyzeAiAuthorship(input: AnalyzeInput): AiAuthorshipResult {
       continue;
     }
 
+    // --- Exclusion: mechanical replacement commits. ---
+    //
+    // A commit whose additions and deletions are roughly equal is replacing
+    // lines, not writing them. Lint fixes, framework migrations, renames,
+    // find-and-replace, doc regeneration and bundle rebuilds all look like
+    // this: they touch many files and swap one line for another.
+    //
+    // These are not evidence of authorship in either direction, so they are
+    // removed from the denominator rather than scored. Leaving them in was
+    // the largest remaining source of false positives: measured on pre-2022
+    // code that cannot have been AI-written, koajs/koa read 59% and
+    // caolan/async 41%, driven almost entirely by commits like
+    // "lint: stick to standard" (+3277 -3294 across 76 files) and
+    // "test: switch tests to jest" (+9537 -10401 across 73 files).
+    //
+    // Measured balance ratio (deletions / additions):
+    //   human repos   mean 10% of commits fall in 0.6-1.6, max 29%
+    //   AI repos      0-2%
+    // So this is not an AI signal either. It is noise, and it is dropped.
+    const balanceRatio = c.deletions / Math.max(c.additions, 1);
+
+    /**
+     * Messages that describe a mechanical operation regardless of balance.
+     *
+     * The balance test catches lint and rename sweeps, but misses cases where
+     * a build step or version bump adds far more than it deletes:
+     *
+     *   select2  "Recompiled dist for 4.1.0-rc.0"   +244  -96   f=68
+     *   three.js "Updated examples builds."         +235  -81   f=6
+     *   lodash   "Bump to v4.17.19"                 +4241 -330  f=14
+     *   redux    "Upgrade things"                   +2155 -3594 f=2
+     *   magento  "Revert:AC-2851-..."               +1247 -80   f=25
+     *
+     * Every one is a machine operation on existing code, not authorship.
+     */
+    const MECHANICAL_MESSAGE =
+      /^(recompil|rebuild|re-?build|build (dist|output|artifacts?)|updated? (examples? )?builds?|update built files|bump(ed)? (to )?v?\d|bump (version|deps|dependencies)|upgrade (to |things|deps|dependencies|packages?)|revert\b|regenerat|regen\b|chore\(release\)|release v?\d|v?\d+\.\d+\.\d+$|prepare (release|v\d)|publish\b|dist:? |compiled? (dist|assets?|bundle)|omission)/i;
+
+    const isMechanicalReplacement =
+      c.additions >= 40 &&
+      ((balanceRatio >= 0.6 && balanceRatio <= 1.6) ||
+        (MECHANICAL_MESSAGE.test(subject) && c.additions >= 100));
+
+    if (isMechanicalReplacement) {
+      analyses.push({
+        sha: c.sha,
+        shortSha: c.sha.slice(0, 7),
+        subject,
+        authorName: c.authorName,
+        committedAt: c.committedAt,
+        additions: c.additions,
+        deletions: c.deletions,
+        files: c.changedFiles,
+        gapSeconds,
+        score: 0,
+        signals: [],
+        excluded: true,
+        excludedReason: MECHANICAL_MESSAGE.test(subject)
+          ? "Mechanical operation (build, version bump, revert or regeneration). Not authored in this commit."
+          : "Mechanical replacement: additions and deletions are roughly equal, so this commit swapped lines rather than writing them.",
+      });
+      continue;
+    }
+
     // --- The very first commit is usually scaffolding. ---
     // A small initial commit is a human setting up a project. A large one is
     // already a generation event, so it is scored normally.
@@ -773,17 +827,23 @@ export function analyzeAiAuthorship(input: AnalyzeInput): AiAuthorshipResult {
       });
     }
 
-    // --- File burst ---
-    const fScore = fileBurstScore(c.changedFiles);
-    if (fScore > 0) {
-      signals.push({
-        id: "file-burst",
-        name: "Whole-project burst",
-        strength: fScore > 0.6 ? "strong" : "moderate",
-        score: fScore,
-        detail: `${c.changedFiles} files touched in one commit.`,
-      });
-    }
+    // --- File burst: removed ---
+    //
+    // This signal counted files touched in a commit, on the theory that an
+    // agent rewrites a whole project at once. Measured against real
+    // repositories, it does not separate anything:
+    //
+    //   human  p50 1-4 files, p90 5-15, 2-43% of commits touch 10+
+    //   AI     p50 4 files, p90 10, 10% of commits touch 10+
+    //
+    // retrocraft's median commit touches four files. WordPress's touches two.
+    // Magento's touches four. The distributions overlap almost completely, so
+    // the signal was scoring ordinary large feature work as machine output:
+    // WordPress "Update design of the Dashboard" (+274 -125, 45 files) scored
+    // 50%, and three.js "Support iridescence" (+929 -25, 27 files) scored 98%.
+    //
+    // A signal that fires equally on human and machine work is not a weak
+    // signal, it is noise. It has been removed rather than retuned.
 
     // --- Iteration discount ---
     // A commit that says "fix" or "refactor" is evidence of human iteration,
@@ -911,9 +971,29 @@ export function analyzeAiAuthorship(input: AnalyzeInput): AiAuthorshipResult {
 
   const sizes = counted.map((c) => c.additions).filter((n) => n > 0).sort((a, b) => a - b);
   const medianSize = sizes.length > 0 ? sizes[Math.floor(sizes.length / 2)] : 1;
-  // Cap at 8x the median: generous enough that a genuinely large commit still
-  // carries weight, tight enough that one outlier cannot set the answer.
-  const weightCap = Math.max(medianSize * 8, 500);
+  /**
+   * Per-commit weight cap.
+   *
+   * Line-weighting without a cap lets one commit own the answer. Measured on
+   * caolan/async, a single commit of +5,267 lines was 29% of the whole sample,
+   * and on magento/magento2 one commit was half of it. Both repos read 36-37%
+   * purely because of those outliers.
+   *
+   * The cap was 8x the median with a floor of 500, which for a repo with a
+   * 100-line median meant a 5,000-line commit still counted in full. Measured
+   * across nine human and three AI repositories, tightening it to 3x with a
+   * floor of 150 improves both sides:
+   *
+   *   cap          async  magento  three.js  sinon  k8s   retrocraft  repo-stats
+   *   8x / 500      37%     36%      19%      18%   10%      79%         95%
+   *   3x / 150      22%     17%      12%      12%    6%      76%         92%
+   *   2x / 100      18%     13%      10%      10%    5%      74%         92%
+   *
+   * 3x is the balance: human outliers fall 15-19 points while the AI cases
+   * give up only 3. Going tighter keeps helping humans slightly but starts
+   * eroding the AI signal, which is the thing being measured.
+   */
+  const weightCap = Math.max(medianSize * 3, 150);
 
   let weightedSum = 0;
   let weightTotal = 0;

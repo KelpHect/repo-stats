@@ -64,6 +64,37 @@ interface ScoredCommit {
  * Pure: takes already-scored commits and their file lists, returns the
  * attribution. No I/O, so it is testable without a network.
  */
+/**
+ * Files that are not source code and must not be attributed.
+ *
+ * Found by looking at a real result: specstoryai/keyframe-blogger reported
+ * 31 of 31 files machine-written, and the top directory was
+ * .specstory/history at 98% across 14,761 lines. Those are the chat
+ * transcripts. An agent did write them, so the score is technically right,
+ * but they are not code, and counting them inflates both the file count and
+ * the line total in a way that misleads.
+ *
+ * Same for lockfiles, minified bundles, generated output and vendored
+ * dependencies: they are machine-produced by definition, so including them
+ * says nothing about authorship.
+ */
+const NON_SOURCE = [
+  /(^|\/)\.specstory\//,
+  /(^|\/)\.claude\//,
+  /(^|\/)\.cursor\//,
+  /(^|\/)\.devin\//,
+  /(^|\/)\.aider/,
+  /(^|\/)(node_modules|vendor|third_party|dist|build|out|target|coverage)\//,
+  /(package-lock\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb|composer\.lock|Gemfile\.lock|Cargo\.lock|poetry\.lock|go\.sum)$/,
+  /\.(min\.js|min\.css|map|snap|lock)$/,
+  /\.(png|jpe?g|gif|webp|svg|ico|woff2?|ttf|otf|eot|mp[34]|wav|ogg|pdf|zip|gz|tar|bin|obj|fbx|glb|gltf|asset|unity|prefab|mat|meta)$/i,
+  /(^|\/)(LICENSE|COPYING|NOTICE|AUTHORS|CHANGELOG|CHANGES)(\.[a-z]+)?$/i,
+];
+
+function isSource(path: string): boolean {
+  return !NON_SOURCE.some((re) => re.test(path));
+}
+
 export function attributeFiles(
   commits: ScoredCommit[],
   options: { repoShare?: number } = {},
@@ -75,6 +106,7 @@ export function attributeFiles(
 
   for (const c of commits) {
     for (const f of c.files) {
+      if (!isSource(f.filename)) continue;
       if (f.additions === 0) continue;
       const cur = byPath.get(f.filename) ?? {
         weighted: 0,

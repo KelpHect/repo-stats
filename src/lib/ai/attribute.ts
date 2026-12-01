@@ -287,12 +287,16 @@ export interface RawCommit {
  * without running the whole aggregate.
  */
 export function classifyCommit(raw: RawCommit): ClassifiedCommit {
-  const subject = raw.message.split("\n")[0]?.trim() ?? "";
+  // A missing message is reachable from a malformed or truncated response.
+  // Without this, matchCommit calls message.match() on undefined and the
+  // whole attribution pass throws.
+  const message = typeof raw.message === "string" ? raw.message : "";
+  const subject = message.split("\n")[0]?.trim() ?? "";
   const authorIdentity = normalizeIdentity(raw.authorName, raw.authorEmail);
   const committerIdentity = normalizeIdentity(raw.committerName, raw.committerEmail);
 
   const m = matchCommit(
-    raw.message,
+    message,
     raw.authorName,
     raw.authorEmail,
     raw.committerName,
@@ -313,7 +317,7 @@ export function classifyCommit(raw: RawCommit): ClassifiedCommit {
   return {
     sha: raw.sha,
     shortSha: raw.sha.slice(0, 7),
-    message: raw.message,
+    message,
     subject,
     authorName: raw.authorName,
     authorEmail: raw.authorEmail,

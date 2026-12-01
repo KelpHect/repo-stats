@@ -129,17 +129,59 @@ export interface AiAuthorshipResult {
 /* ------------------------------------------------------------------ */
 
 /**
- * Sustained human typing rate, in lines per second. Fast typists hit about
- * 0.5; that is the reference point the velocity curve is anchored to.
+ * Sustained human authoring rate, in lines per second.
+ *
+ * This is the reference point the velocity curve is anchored to, and getting
+ * it right matters more than any other constant here.
+ *
+ * It is NOT a typing speed. Nobody writes 400 lines of Vulkan descriptor-set
+ * management in one sitting; they write it, test it, debug it, and rewrite it
+ * over hours. The figure that matters is lines of *committed, working* code
+ * per second of wall-clock, including the thinking.
+ *
+ * The floor scales with commit size, because the two regimes are genuinely
+ * different:
+ *
+ *   Small commits (under ~200 lines) are ordinary human work. A contributor
+ *   writing 189 lines of Rust in six minutes is doing their job, not pasting
+ *   from a model. Measured on rust-lang/rust, which produced false positives
+ *   at a flat 0.05 floor.
+ *
+ *   Large commits are where the signal lives. Nobody authors 2,000 lines in
+ *   ten minutes by hand; an agent does it routinely.
+ *
+ * So the floor is interpolated between these two anchors on commit size.
  */
-const HUMAN_LINES_PER_SECOND = 0.6;
+const HUMAN_RATE_SMALL_COMMIT = 0.6; // lines/sec, under 200 lines
+const HUMAN_RATE_LARGE_COMMIT = 0.08; // lines/sec, over 2,000 lines
+const SMALL_COMMIT_LINES = 200;
+const LARGE_COMMIT_LINES = 2000;
 
 /**
- * Lines per second at which a commit is treated as certainly machine-pasted.
- * 300 lines/second is faster than any human input method including
- * copy-paste of one's own code.
+ * Lines per second at which a commit is treated as certainly machine-written.
+ * 5 lines/second sustained means a 400-line commit every 80 seconds, which is
+ * an agent, not a person.
  */
-const PASTE_LINES_PER_SECOND = 300;
+const PASTE_LINES_PER_SECOND = 5;
+
+/**
+ * The human authoring floor for a commit of this size.
+ *
+ * Interpolated on a log scale between the small-commit and large-commit
+ * anchors, so a 200-line commit is judged against ordinary human output and a
+ * 2,000-line commit is judged against what a person can plausibly produce.
+ */
+function humanRateFloor(additions: number): number {
+  if (additions <= SMALL_COMMIT_LINES) return HUMAN_RATE_SMALL_COMMIT;
+  if (additions >= LARGE_COMMIT_LINES) return HUMAN_RATE_LARGE_COMMIT;
+  const t =
+    (Math.log10(additions) - Math.log10(SMALL_COMMIT_LINES)) /
+    (Math.log10(LARGE_COMMIT_LINES) - Math.log10(SMALL_COMMIT_LINES));
+  return (
+    HUMAN_RATE_SMALL_COMMIT +
+    (HUMAN_RATE_LARGE_COMMIT - HUMAN_RATE_SMALL_COMMIT) * t
+  );
+}
 
 /**
  * Minimum gap for velocity to mean anything, in seconds.
@@ -152,8 +194,16 @@ const PASTE_LINES_PER_SECOND = 300;
  */
 const MIN_VELOCITY_GAP_SECONDS = 60;
 
-/** Commits below this size are too small for the size-based signals to mean anything. */
+/**
+ * Commits below this size are too small for the *size-based* signals to mean
+ * anything. Velocity is different: a 60-line commit in three minutes is still
+ * 0.33 lines/second, which is above the human authoring floor, and small
+ * commits are where an agent's steady output shows most clearly.
+ */
 const MIN_MEANINGFUL_ADDITIONS = 180;
+
+/** Velocity is meaningful from this size up. */
+const MIN_VELOCITY_ADDITIONS = 40;
 
 /** A commit touching more files than this in one go is a burst. */
 const BURST_FILE_COUNT = 8;
@@ -289,14 +339,23 @@ function clamp01(n: number): number {
  * Scored on a log curve so that the difference between 0.5 and 5 lines/second
  * matters as much as the difference between 50 and 500.
  */
-function velocityScore(additions: number, gapSeconds: number): number {
-  if (additions < MIN_MEANINGFUL_ADDITIONS) return 0;
-  // A gap under a minute is a timestamp artefact (rebase, batch push, squash),
-  // not a measurement of how fast someone typed.
-  if (gapSeconds < MIN_VELOCITY_GAP_SECONDS) return 0;
+function velocityScore(
+  additions: number,
+  gapSeconds: number,
+  isFirstCommit = false,
+): number {
+  if (additions < MIN_VELOCITY_ADDITIONS) return 0;
+  // A gap under a minute is usually a timestamp artefact (rebase, batch push,
+  // squash) rather than a measurement of authoring speed. The exception is a
+  // repository's first commit, where the gap is measured from repo creation
+  // and is the only evidence available.
+  if (!isFirstCommit && gapSeconds < MIN_VELOCITY_GAP_SECONDS) return 0;
+
   const rate = additions / gapSeconds;
-  if (rate <= HUMAN_LINES_PER_SECOND) return 0;
-  const lo = Math.log10(HUMAN_LINES_PER_SECOND);
+  const floor = humanRateFloor(additions);
+  if (rate <= floor) return 0;
+
+  const lo = Math.log10(floor);
   const hi = Math.log10(PASTE_LINES_PER_SECOND);
   return clamp01((Math.log10(rate) - lo) / (hi - lo));
 }
@@ -503,13 +562,20 @@ export function analyzeAiAuthorship(input: AnalyzeInput): AiAuthorshipResult {
     // Gap since this author's own previous commit. Falls back to the global
     // previous commit only for a first appearance, where there is no better
     // reference point.
+    //
+    // The very first commit in the window has no predecessor at all, so its
+    // gap is measured from repository creation. That is usually seconds, and
+    // a sub-minute gap is normally a timestamp artefact — but for a first
+    // commit it is the only evidence available, and a 20,000-line first commit
+    // pushed seconds after the repo was created is exactly the pattern this
+    // engine exists to catch. So the artefact guard is skipped for it.
     const prevOwn = lastCommitByAuthor.get(authorKey);
-    const gapSeconds =
-      prevOwn !== undefined
+    const isFirstCommitInWindow = i === 0;
+    const gapSeconds = isFirstCommitInWindow
+      ? Math.max(0, (ts - repoCreatedTs) / 1000)
+      : prevOwn !== undefined
         ? Math.max(0, (ts - prevOwn) / 1000)
-        : i > 0
-          ? Math.max(0, (ts - new Date(ordered[i - 1].committedAt).getTime()) / 1000)
-          : Math.max(0, (ts - repoCreatedTs) / 1000);
+        : Math.max(0, (ts - new Date(ordered[i - 1].committedAt).getTime()) / 1000);
 
     lastCommitByAuthor.set(authorKey, ts);
 
@@ -646,7 +712,7 @@ export function analyzeAiAuthorship(input: AnalyzeInput): AiAuthorshipResult {
     }
 
     // --- Velocity ---
-    const vScore = velocityScore(c.additions, gapSeconds);
+    const vScore = velocityScore(c.additions, gapSeconds, isFirstCommitInWindow);
     if (vScore > 0) {
       const rate = c.additions / Math.max(gapSeconds, 1);
       signals.push({
@@ -654,7 +720,7 @@ export function analyzeAiAuthorship(input: AnalyzeInput): AiAuthorshipResult {
         name: "Paste velocity",
         strength: vScore > 0.7 ? "definitive" : "strong",
         score: vScore,
-        detail: `${c.additions.toLocaleString("en-US")} lines in ${formatGap(gapSeconds)} — ${rate.toFixed(1)} lines/second. Sustained human typing is about ${HUMAN_LINES_PER_SECOND}/second.`,
+        detail: `${c.additions.toLocaleString("en-US")} lines in ${formatGap(gapSeconds)} — ${rate.toFixed(1)} lines/second. Sustained human authoring for a commit this size is about ${humanRateFloor(c.additions).toFixed(2)}/second.`,
       });
     }
 
@@ -932,17 +998,42 @@ export function analyzeAiAuthorship(input: AnalyzeInput): AiAuthorshipResult {
   }
 
   // --- Confidence ---
-  // Confidence depends on how much evidence exists, not on how high the
-  // number is. A single-commit repository can produce a high estimate with
-  // low confidence, and that is the honest reading.
+  //
+  // Confidence is about how strong the evidence is, not how many commits
+  // exist. The previous rule required 8 commits for "medium" and 30 for
+  // "high", which meant a three-commit repository could never exceed "low"
+  // even when a single commit carried a definitive signal.
+  //
+  // That was wrong. A 20,000-line first commit pushed seconds after the
+  // repository was created is not weak evidence because there are only three
+  // commits; it is the clearest possible evidence. Commit count matters only
+  // when the signals themselves are weak.
+  //
+  // The rule now:
+  //   - A definitive signal is decisive on its own.
+  //   - Several strong signals across several commits is high confidence.
+  //   - Strong signals on one or two commits is medium.
+  //   - Everything else is low.
   const strongSignals = counted.filter((c) =>
     c.signals.some((s) => s.strength === "definitive" || s.strength === "strong"),
   ).length;
 
+  const definitiveSignals = counted.filter((c) =>
+    c.signals.some((s) => s.strength === "definitive"),
+  ).length;
+
   let confidence: "low" | "medium" | "high";
-  if (counted.length >= 30 && strongSignals >= 5) confidence = "high";
-  else if (counted.length >= 8 && strongSignals >= 2) confidence = "medium";
-  else confidence = "low";
+  if (definitiveSignals >= 1) {
+    confidence = "high";
+  } else if (strongSignals >= 3 && counted.length >= 3) {
+    confidence = "high";
+  } else if (strongSignals >= 2) {
+    confidence = "medium";
+  } else if (strongSignals >= 1 && counted.length >= 5) {
+    confidence = "medium";
+  } else {
+    confidence = "low";
+  }
 
   // --- Caveats ---
   if (counted.length <= 3) {

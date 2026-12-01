@@ -1,0 +1,423 @@
+{
+  "ecosystem": "Python Django Flask",
+  "directories": [
+    {
+      "pattern": "(^|/)__pycache__(/|$)",
+      "label": "CPython bytecode cache: the interpreter writes module.<impl>-<version>.pyc here on import; the Python tutorial documents it as the compiled-module cache and the official Python .gitignore lists it first",
+      "confidence": "certain"
+    },
+    {
+      "pattern": "(^|/)site-packages(/|$)",
+      "label": "Installed third-party distributions inside a virtualenv (lib/pythonX.Y/site-packages, Lib\\site-packages on Windows); the venv docs describe it as where pip installs packages",
+      "confidence": "certain"
+    },
+    {
+      "pattern": "(^|/)(?:\\.?venv|virtualenv|venv\\.bak|env\\.bak)(/|$)",
+      "label": "Virtual environment created by `python -m venv` / virtualenv; contains a full copy of the interpreter, pip and every dependency",
+      "confidence": "high"
+    },
+    {
+      "pattern": "(^|/)env(/|$)",
+      "label": "Virtual environment under the bare name `env/`, listed in the official Python .gitignore under Environments",
+      "confidence": "medium"
+    },
+    {
+      "pattern": "(^|/)\\.tox(/|$)",
+      "label": "tox test environments: tox builds one virtualenv per factor under .tox/",
+      "confidence": "certain"
+    },
+    {
+      "pattern": "(^|/)\\.nox(/|$)",
+      "label": "nox session virtualenvs, created under .nox/ by the nox runner",
+      "confidence": "certain"
+    },
+    {
+      "pattern": "(^|/)\\.pytest_cache(/|$)",
+      "label": "pytest cache directory (lastfailed/nodeids/stepwise) written by the pytest plugin; listed in the official Python .gitignore",
+      "confidence": "certain"
+    },
+    {
+      "pattern": "(^|/)\\.mypy_cache(/|$)",
+      "label": "mypy incremental type-check cache; listed in the official Python .gitignore",
+      "confidence": "certain"
+    },
+    {
+      "pattern": "(^|/)\\.ruff_cache(/|$)",
+      "label": "Ruff linter/formatter cache; listed in the official Python .gitignore",
+      "confidence": "certain"
+    },
+    {
+      "pattern": "(^|/)\\.hypothesis(/|$)",
+      "label": "Hypothesis property-test example database; listed in the official Python .gitignore",
+      "confidence": "certain"
+    },
+    {
+      "pattern": "(^|/)htmlcov(/|$)",
+      "label": "coverage.py HTML report output directory (`coverage html`); listed in the official Python .gitignore",
+      "confidence": "certain"
+    },
+    {
+      "pattern": "(^|/)\\.pyre(/|$)",
+      "label": "Pyre type checker cache directory; listed in the official Python .gitignore",
+      "confidence": "certain"
+    },
+    {
+      "pattern": "(^|/)\\.pytype(/|$)",
+      "label": "pytype static analyzer output directory; listed in the official Python .gitignore",
+      "confidence": "certain"
+    },
+    {
+      "pattern": "(^|/)cython_debug(/|$)",
+      "label": "Cython debug symbols directory emitted by `cython --gdb`; listed in the official Python .gitignore",
+      "confidence": "certain"
+    },
+    {
+      "pattern": "(^|/)\\.ipynb_checkpoints(/|$)",
+      "label": "Jupyter autosave checkpoints, one per notebook; listed in the official Python .gitignore",
+      "confidence": "certain"
+    },
+    {
+      "pattern": "(^|/)\\.eggs(/|$)",
+      "label": "setuptools' extracted egg metadata/working dir; listed under Distribution/packaging in the official Python .gitignore",
+      "confidence": "certain"
+    },
+    {
+      "pattern": "(^|/)develop-eggs(/|$)",
+      "label": "setuptools develop-mode egg links; listed under Distribution/packaging in the official Python .gitignore",
+      "confidence": "certain"
+    },
+    {
+      "pattern": "(^|/)__pypackages__(/|$)",
+      "label": "PEP 582 local package directory used by PDM and pyflow; listed in the official Python .gitignore",
+      "confidence": "certain"
+    },
+    {
+      "pattern": "(^|/)\\.pdm-build(/|$)",
+      "label": "PDM build backend scratch directory; listed in the official Python .gitignore",
+      "confidence": "certain"
+    },
+    {
+      "pattern": "(^|/)\\.pixi(/|$)",
+      "label": "pixi environment directory (a conda-style env created next to the project); the official Python .gitignore says it is recommended not to commit it",
+      "confidence": "certain"
+    },
+    {
+      "pattern": "(^|/)\\.pybuilder(/|$)",
+      "label": "PyBuilder build output directory; listed in the official Python .gitignore",
+      "confidence": "certain"
+    },
+    {
+      "pattern": "(^|/)docs/_build(/|$)",
+      "label": "Sphinx HTML/LaTeX/doctree build output; listed in the official Python .gitignore and in Django's own .gitignore",
+      "confidence": "certain"
+    },
+    {
+      "pattern": "(^|/)\\.webassets-cache(/|$)",
+      "label": "webassets/Flask-Assets bundle cache; the official Python .gitignore lists it under 'Flask stuff'",
+      "confidence": "certain"
+    },
+    {
+      "pattern": "(^|/)flask_session(/|$)",
+      "label": "Flask-Session FileSystemCache directory; the docs give 'flask_session' as the default SESSION_FILE_DIR under the current working directory",
+      "confidence": "high"
+    },
+    {
+      "pattern": "(^|/)instance(/|$)",
+      "label": "Flask instance folder: Flask's docs say it is 'designed to not be under version control and be deployment specific' (it holds the runtime SQLite DB, secret key and session files); the official Python .gitignore lists instance/ under 'Flask stuff'. Matched at any depth because Flask apps commonly sit in a backend/ or app/ subdirectory",
+      "confidence": "medium"
+    },
+    {
+      "pattern": "(^|/)migrations(/|$)",
+      "label": "Django migration package created by `startapp` and filled by `makemigrations`/`squashmigrations`; each file carries the '# Generated by Django X.Y on <date>' header",
+      "confidence": "high"
+    },
+    {
+      "pattern": "(^|/)alembic/versions(/|$)",
+      "label": "Alembic revision scripts: `alembic init` creates versions/ and every `alembic revision` drops a generated script there",
+      "confidence": "high"
+    },
+    {
+      "pattern": "(^|/)staticfiles(/|$)",
+      "label": "Django collectstatic output (STATIC_ROOT): the deployment docs say collectstatic copies every static file into STATIC_ROOT for the web server to serve",
+      "confidence": "high"
+    },
+    {
+      "pattern": "(^|/)dist(/|$)",
+      "label": "setuptools/wheel distribution output (`python -m build`, `setup.py sdist bdist_wheel`); listed in the official Python .gitignore",
+      "confidence": "high"
+    },
+    {
+      "pattern": "(^|/)build(/|$)",
+      "label": "setuptools build tree (`build/lib`, `build/bdist.*`, `build/temp.*`); listed in the official Python .gitignore, but the name is also used for hand-written CI/Docker folders",
+      "confidence": "medium"
+    },
+    {
+      "pattern": "(^|/)sdist(/|$)",
+      "label": "buildout/sdist output directory; listed under Distribution/packaging in the official Python .gitignore",
+      "confidence": "high"
+    },
+    {
+      "pattern": "(^|/)wheels(/|$)",
+      "label": "wheel cache/output directory; listed under Distribution/packaging in the official Python .gitignore",
+      "confidence": "high"
+    },
+    {
+      "pattern": "(^|/)lib64(/|$)",
+      "label": "lib64/ created inside virtualenvs and buildout trees for 64-bit C extensions; listed under Distribution/packaging in the official Python .gitignore",
+      "confidence": "medium"
+    }
+  ],
+  "files": [
+    {
+      "pattern": "\\.py[codz]$",
+      "label": "Compiled Python bytecode (.pyc/.pyo/.pyd/.pyz) written by the interpreter or by compileall; listed as *.py[codz] in the official Python .gitignore",
+      "confidence": "certain"
+    },
+    {
+      "pattern": "\\.so(\\.\\d+)*$",
+      "label": "Compiled C extension shared object produced by setuptools/Cython builds; listed as *.so in the official Python .gitignore",
+      "confidence": "certain"
+    },
+    {
+      "pattern": "\\.pyd$",
+      "label": "Windows C extension module built by setuptools (equivalent of .so); binary, never hand-written",
+      "confidence": "certain"
+    },
+    {
+      "pattern": "\\.mo$",
+      "label": "Compiled gettext message catalog: `django-admin compilemessages` runs msgfmt over every .po and writes the binary .mo; listed in the official Python .gitignore",
+      "confidence": "certain"
+    },
+    {
+      "pattern": "\\.pot$",
+      "label": "gettext message template generated by `django-admin makemessages` (xgettext output); listed in the official Python .gitignore and in Django's own .gitignore",
+      "confidence": "high"
+    },
+    {
+      "pattern": "(^|/)db\\.sqlite3(?:-journal|-wal|-shm)?$",
+      "label": "Default Django SQLite database plus its journal/WAL/SHM sidecars, created by `migrate`; listed in the official Python .gitignore under 'Django stuff'",
+      "confidence": "certain"
+    },
+    {
+      "pattern": "\\.sqlite3?$",
+      "label": "SQLite database file (binary, created at runtime by the app or by tests); listed as *.sqlite in Django project .gitignore templates",
+      "confidence": "certain"
+    },
+    {
+      "pattern": "(^|/)celerybeat-schedule.*$",
+      "label": "Celery beat persistent schedule: a shelve database the default PersistentScheduler writes to record last run times; listed in the official Python .gitignore",
+      "confidence": "certain"
+    },
+    {
+      "pattern": "(^|/)celerybeat\\.pid$",
+      "label": "Celery beat PID file; listed in the official Python .gitignore",
+      "confidence": "certain"
+    },
+    {
+      "pattern": "(^|/)\\.coverage(?:\\.[^/]+)?$",
+      "label": "coverage.py data file (and its per-process .coverage.<host>.<pid> variants); listed in the official Python .gitignore",
+      "confidence": "certain"
+    },
+    {
+      "pattern": "(^|/)coverage\\.xml$",
+      "label": "coverage.py XML report (`coverage xml`); listed in the official Python .gitignore",
+      "confidence": "certain"
+    },
+    {
+      "pattern": "(^|/)nosetests\\.xml$",
+      "label": "nose xUnit XML report; listed in the official Python .gitignore",
+      "confidence": "certain"
+    },
+    {
+      "pattern": "\\.lcov$",
+      "label": "LCOV coverage tracefile emitted by coverage.py's lcov reporter; listed in the official Python .gitignore",
+      "confidence": "certain"
+    },
+    {
+      "pattern": "(^|/)\\.?dmypy\\.json$",
+      "label": "mypy daemon (dmypy) status file; the official Python .gitignore lists both .dmypy.json and dmypy.json",
+      "confidence": "certain"
+    },
+    {
+      "pattern": "(^|/)pip-log\\.txt$",
+      "label": "pip installer log; listed in the official Python .gitignore",
+      "confidence": "certain"
+    },
+    {
+      "pattern": "(^|/)pip-delete-this-directory\\.txt$",
+      "label": "Marker pip writes into a temporary build directory; listed in the official Python .gitignore",
+      "confidence": "certain"
+    },
+    {
+      "pattern": "(^|/)tempCodeRunnerFile\\.py$",
+      "label": "Throwaway file the VS Code Code Runner extension creates for unsaved buffers; listed in the official Python .gitignore",
+      "confidence": "certain"
+    },
+    {
+      "pattern": "(^|/)\\.installed\\.cfg$",
+      "label": "setuptools develop-mode install marker; listed under Distribution/packaging in the official Python .gitignore",
+      "confidence": "certain"
+    },
+    {
+      "pattern": "(^|/)\\.pdm-python$",
+      "label": "PDM's record of which interpreter the project uses (machine-specific); listed in the official Python .gitignore",
+      "confidence": "certain"
+    },
+    {
+      "pattern": "\\.egg$",
+      "label": "Built Python egg distribution (a zip archive); listed as *.egg in the official Python .gitignore",
+      "confidence": "certain"
+    },
+    {
+      "pattern": "\\.whl$",
+      "label": "Built wheel distribution (a zip archive); binary build output, never hand-written",
+      "confidence": "certain"
+    },
+    {
+      "pattern": "(^|/)MANIFEST$",
+      "label": "sdist file list generated by setuptools from MANIFEST.in; listed in the official Python .gitignore and in Django's own .gitignore",
+      "confidence": "high"
+    },
+    {
+      "pattern": "\\.manifest$",
+      "label": "PyInstaller-generated Windows side-by-side manifest; the official .gitignore notes these are written by a script from a template before the build",
+      "confidence": "high"
+    },
+    {
+      "pattern": "(^|/)staticfiles\\.json$",
+      "label": "collectstatic manifest written by ManifestStaticFilesStorage (manifest_name = 'staticfiles.json'); maps source paths to hashed filenames",
+      "confidence": "certain"
+    },
+    {
+      "pattern": "(^|/)poetry\\.lock$",
+      "label": "Poetry lockfile; its first line is '# This file is automatically @generated by Poetry ... and should not be changed by hand'",
+      "confidence": "certain"
+    },
+    {
+      "pattern": "(^|/)Pipfile\\.lock$",
+      "label": "Pipenv lockfile written by `pipenv lock`; machine-generated dependency resolution",
+      "confidence": "certain"
+    },
+    {
+      "pattern": "(^|/)uv\\.lock$",
+      "label": "uv lockfile written by `uv lock` / `uv sync`; machine-generated dependency resolution",
+      "confidence": "certain"
+    },
+    {
+      "pattern": "(^|/)pdm\\.lock$",
+      "label": "PDM lockfile; its header reads '# This file is @generated by PDM. It is not intended for manual editing.'",
+      "confidence": "certain"
+    },
+    {
+      "pattern": "(^|/)pixi\\.lock$",
+      "label": "pixi lockfile written by `pixi install`/`pixi lock`; machine-generated dependency resolution",
+      "confidence": "certain"
+    },
+    {
+      "pattern": "(^|/)manage\\.py$",
+      "label": "Django's command-line utility, written verbatim by `django-admin startproject` from django/conf/project_template/manage.py-tpl",
+      "confidence": "high"
+    },
+    {
+      "pattern": "(^|/)wsgi\\.py$",
+      "label": "WSGI entry point written by `django-admin startproject` from the project template (module-level `application = get_wsgi_application()`)",
+      "confidence": "high"
+    },
+    {
+      "pattern": "(^|/)asgi\\.py$",
+      "label": "ASGI entry point written by `django-admin startproject` from the project template (module-level `application = get_asgi_application()`)",
+      "confidence": "high"
+    },
+    {
+      "pattern": "(^|/)[^/]*_pb2(?:_grpc)?\\.pyi?$",
+      "label": "protoc / grpc_tools output: <name>_pb2.py, <name>_pb2.pyi and <name>_pb2_grpc.py are emitted by the protocol buffer and gRPC Python plugins",
+      "confidence": "certain"
+    },
+    {
+      "pattern": "\\.log$",
+      "label": "Runtime log file; the official Python .gitignore lists *.log under 'Django stuff'",
+      "confidence": "high"
+    }
+  ],
+  "contentFingerprints": [
+    {
+      "pattern": "^#\\s*Generated by Django \\d",
+      "label": "Header written by django/db/migrations/writer.py (MIGRATION_HEADER_TEMPLATE = '# Generated by Django %(version)s on %(timestamp)s') at the top of every makemigrations/squashmigrations output",
+      "extensions": "\\.py$",
+      "confidence": "certain"
+    },
+    {
+      "pattern": "^# This is an auto-generated Django model module\\.",
+      "label": "First line emitted by `django-admin inspectdb` when it reverse-engineers models from an existing database",
+      "extensions": "\\.py$",
+      "confidence": "certain"
+    },
+    {
+      "pattern": "^#\\s*This file is autogenerated by pip-compile",
+      "label": "pip-tools header: piptools/writer.py writes '# This file is autogenerated by pip-compile with Python X.Y' followed by the generating command",
+      "extensions": "\\.(txt|in)$",
+      "confidence": "certain"
+    },
+    {
+      "pattern": "^# This file is automatically @generated by Poetry",
+      "label": "Poetry lockfile banner; Poetry rewrites the whole file on `poetry lock`",
+      "extensions": "\\.lock$",
+      "confidence": "certain"
+    },
+    {
+      "pattern": "^# This file is @generated by PDM\\.",
+      "label": "PDM lockfile banner ('@generated by PDM. It is not intended for manual editing.')",
+      "extensions": "\\.lock$",
+      "confidence": "certain"
+    },
+    {
+      "pattern": "^/\\* Generated by Cython",
+      "label": "Cython's own GENERATED_BY_MARKER ('/* Generated by Cython <version> */'); Cython refuses to overwrite a .c file that lacks it",
+      "extensions": "\\.(c|cpp|h)$",
+      "confidence": "certain"
+    },
+    {
+      "pattern": "^/\\* BEGIN: Cython Metadata",
+      "label": "Cython metadata block emitted after the generated-by marker when the module is compiled with metadata enabled",
+      "extensions": "\\.(c|cpp)$",
+      "confidence": "certain"
+    },
+    {
+      "pattern": "^# Generated by the protocol buffer compiler\\.\\s+DO NOT EDIT!",
+      "label": "Header written by protoc's Python generator (src/google/protobuf/compiler/python/generator.cc)",
+      "extensions": "\\.pyi?$",
+      "confidence": "certain"
+    },
+    {
+      "pattern": "^# Generated by the gRPC Python protocol compiler plugin\\.\\s+DO NOT EDIT!",
+      "label": "Header written by grpc_tools.protoc for *_pb2_grpc.py files (src/compiler/python_generator.cc)",
+      "extensions": "\\.py$",
+      "confidence": "certain"
+    },
+    {
+      "pattern": "Revision ID: [0-9A-Za-z_]{6,}\\s*\\nRevises:",
+      "label": "Alembic revision docstring: script.py.mako emits 'Revision ID: ${up_revision}' immediately followed by 'Revises: ${down_revision}'",
+      "extensions": "\\.py$",
+      "confidence": "high"
+    },
+    {
+      "pattern": "^\"\"\"\\s*\\nWSGI config for .+ project\\.",
+      "label": "Verbatim opening docstring of Django's wsgi.py project template ('WSGI config for <name> project.')",
+      "extensions": "\\.py$",
+      "confidence": "high"
+    },
+    {
+      "pattern": "^\"\"\"\\s*\\nASGI config for .+ project\\.",
+      "label": "Verbatim opening docstring of Django's asgi.py project template ('ASGI config for <name> project.')",
+      "extensions": "\\.py$",
+      "confidence": "high"
+    },
+    {
+      "pattern": "^#\\s*(?:This file (?:is|was) (?:auto-?generated|automatically generated)|Auto-?generated by)\\b",
+      "label": "Explicit 'auto-generated' banner at the top of a Python file, the convention emitted by code generators that are not covered by a more specific fingerprint above",
+      "extensions": "\\.py$",
+      "confidence": "high"
+    }
+  ],
+  "notes": "THE HEADLINE: Django and Flask are almost the opposite of Unity or Next.js. `django-admin startproject` writes exactly six files (manage.py plus __init__.py, settings.py, urls.py, asgi.py, wsgi.py) and `startapp` writes seven (__init__.py, admin.py, apps.py, models.py, tests.py, views.py, migrations/__init__.py). There is no framework-owned build directory, no asset pipeline and no generated-code tree. So the volume of non-hand-written Python in a real repo comes overwhelmingly from three places: (1) __pycache__/, which adds one .pyc per module and roughly doubles the file count; (2) a committed virtualenv, where site-packages/ alone can be tens of thousands of files of third-party library code that looks exactly like project code; and (3) the two trees Django genuinely does generate, migrations/ and staticfiles/. If you only implement one thing for this ecosystem, implement __pycache__/ and site-packages/.\n\nFALSE-POSITIVE HAZARDS, in order of severity:\n\n(1) settings.py and urls.py are written by startproject but are the two most heavily hand-edited files in any Django project - never exclude them by name, and do not fingerprint the \"Generated by 'django-admin startproject'\" docstring either, because it survives verbatim in files that have been rewritten many times.\n\n(2) admin.py, apps.py, models.py, views.py and tests.py from startapp are stubs whose entire purpose is to be filled in - they are real source, and the '# Create your models here.' / '# Register your views here.' comments persist in finished files, so do NOT fingerprint them.\n\n(3) migrations/ is the biggest judgement call. Django's docs say \"You should rarely, if ever, need to edit migration files by hand, but it's entirely possible to write them manually\", and hand-written RunPython data migrations are common. Excluding migrations/ is still the right trade (hundreds of generated files versus a handful of hand-written ones), which is why it is high and not certain. The '# Generated by Django' fingerprint is the precise signal if you want to be conservative and only drop files that carry the header - note it is only present when the migration was generated without --no-header.\n\n(4) manage.py is often customised (custom settings module, DEBUG branching, extra sys.path work), so it is high, not certain. Same for wsgi.py/asgi.py, which people routinely point at a different settings module or wrap in middleware.\n\n(5) build/ and dist/ are generic names shared with every other ecosystem. build/ is medium because Django/Flask repos frequently keep hand-written Docker, CI or deployment scripts in a folder called build/. dist/ is high because in Python it is almost always `python -m build` output.\n\n(6) lib/ is deliberately OMITTED even though the official Python .gitignore lists it: \"lib\" is an ordinary English word and hand-written source trees called lib/ are far more common than buildout output. lib64/ is included at medium because that name is essentially only ever machine-made.\n\n(7) env/ is medium because ENV/ and env/ are common virtualenv names, but \"env\" is also a plausible hand-written folder of environment configs. .venv/ and venv/ are high; virtualenv/, venv.bak/ and env.bak/ ride along in the same alternation.\n\n(8) instance/ is medium and matched at any depth. Flask's docs place the instance folder as a sibling of the app module/package and say it is \"designed to not be under version control and be deployment specific\", and the official Python .gitignore ignores it wholesale - but people do keep a hand-written instance/config.py there, and \"instance\" is an ordinary English word, so it can also catch a docs/instance/ folder.\n\n(9) requirements.txt is NOT matched by name: it is hand-written in most projects. Only the pip-compile header is fingerprinted, which is exactly the case where it is generated. The same reasoning applies to pyproject.toml, setup.py, setup.cfg, alembic.ini, alembic/env.py and alembic/script.py.mako - all scaffolded once and then hand-edited, so only alembic/versions/ is excluded.\n\n(10) PyInstaller *.spec files are deliberately OMITTED despite being in the official .gitignore: pyi-makespec generates them but developers then hand-edit them heavily (hiddenimports, datas, onefile), so they are source. *.manifest is included because that one really is generated.\n\n(11) templates/, static/, locale/ (the .po files) and every __init__.py are hand-written or hand-maintained and must never be excluded; only the compiled .mo and the generated .pot inside locale/ are flagged. .po files are hand-edited translations and are the actual source of truth - they are not matched.\n\n(12) .env, .envrc and .pypirc are secrets/configuration rather than generated code and are omitted; .env.example is hand-written.\n\n(13) node_modules/ is intentionally absent - it belongs to the JS ecosystem even though Python.gitignore mentions it. .idea/ and .vscode/ are IDE state, not Python scaffolding, and are left to whichever ecosystem file owns them.\n\n(14) The Flask side has no scaffolder at all: `flask run` creates nothing on disk, so Flask contributes only the instance folder, the webassets cache, the Flask-Session cache and the Alembic/Flask-Migrate versions tree. Most Flask repos are hand-written end to end, which means a low exclusion rate for this ecosystem is the correct outcome, not a sign that patterns are missing.\n\n(15) Directory patterns are written as `(...)(/|$)` rather than `(...)/` so they match both a directory entry and the files beneath it, whichever form the path list uses. All patterns are matched case-insensitively by the consumer, which is what makes `Pipfile.lock`, `MANIFEST` and `db.sqlite3` work across platforms."
+}

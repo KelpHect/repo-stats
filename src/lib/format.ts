@@ -8,30 +8,55 @@
 
 const LOCALE = "en-US";
 
+/**
+ * A number from the API is untrusted. Intl.NumberFormat renders NaN as the
+ * string "NaN" and Infinity as "∞", both of which reach the page. The date
+ * formatters already guard this way; the number formatters did not.
+ */
+function safe(n: number): number | null {
+  return typeof n === "number" && Number.isFinite(n) ? n : null;
+}
+const DASH = "\u2014";
+
+
 export function formatInt(n: number): string {
-  return new Intl.NumberFormat(LOCALE, { maximumFractionDigits: 0 }).format(n);
+  const v = safe(n);
+  if (v === null) return DASH;
+  return new Intl.NumberFormat(LOCALE, { maximumFractionDigits: 0 }).format(v);
 }
 
 /** 1,284 -> "1.3k". Used where space is tight and precision is not the point. */
 export function formatCompact(n: number): string {
-  if (Math.abs(n) < 1000) return formatInt(n);
+  const v = safe(n);
+  if (v === null) return DASH;
+  if (Math.abs(v) < 1000) return formatInt(v);
   return new Intl.NumberFormat(LOCALE, {
     notation: "compact",
     maximumFractionDigits: 1,
-  }).format(n);
+  }).format(v);
 }
 
 export function formatPercent(fraction: number, digits = 1): string {
-  return `${(fraction * 100).toFixed(digits)}%`;
+  const v = safe(fraction);
+  if (v === null) return DASH;
+  // Scaling can overflow: 1e308 is finite, 1e308 * 100 is Infinity.
+  const scaled = v * 100;
+  if (!Number.isFinite(scaled)) return DASH;
+  return `${scaled.toFixed(digits)}%`;
 }
-
 export function formatPercentInt(fraction: number): string {
-  return `${Math.round(fraction * 100)}%`;
+  const v = safe(fraction);
+  if (v === null) return DASH;
+  const scaled = v * 100;
+  if (!Number.isFinite(scaled)) return DASH;
+  return `${Math.round(scaled)}%`;
 }
-
 /** Signed line delta, e.g. "+1,284 / −412". */
 export function formatDelta(additions: number, deletions: number): string {
-  return `+${formatInt(additions)} / −${formatInt(deletions)}`;
+  const a = safe(additions);
+  const d = safe(deletions);
+  if (a === null || d === null) return DASH;
+  return `+${formatInt(a)} / −${formatInt(d)}`;
 }
 
 export function formatDate(iso: string): string {

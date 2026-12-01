@@ -50,16 +50,31 @@ function ghHeaders(token: string): HeadersInit {
 }
 
 function toSummary(r: GhRepoListItem): RepoSummary {
+  // Every field here is untrusted. A repo with no owner, a null owner, or a
+  // numeric login crashed the whole picker; found by fuzzing the response
+  // shape rather than assuming GitHub always sends a well-formed object.
+  const ownerLogin =
+    typeof r?.owner?.login === "string" && r.owner.login.length > 0
+      ? r.owner.login
+      : typeof r?.full_name === "string" && r.full_name.includes("/")
+        ? r.full_name.split("/")[0]
+        : "unknown";
+  const name =
+    typeof r?.name === "string" && r.name.length > 0
+      ? r.name
+      : typeof r?.full_name === "string" && r.full_name.includes("/")
+        ? r.full_name.split("/").slice(1).join("/")
+        : "unknown";
   return {
-    owner: r.owner.login,
-    name: r.name,
-    fullName: r.full_name,
-    description: r.description,
-    stars: r.stargazers_count,
-    private: r.private,
-    pushedAt: r.pushed_at,
-    language: r.language,
-    archived: r.archived,
+    owner: ownerLogin,
+    name,
+    fullName: typeof r?.full_name === "string" ? r.full_name : `${ownerLogin}/${name}`,
+    description: typeof r?.description === "string" ? r.description : null,
+    stars: Number.isFinite(r?.stargazers_count) ? r.stargazers_count : 0,
+    private: r?.private === true,
+    pushedAt: typeof r?.pushed_at === "string" ? r.pushed_at : "",
+    language: typeof r?.language === "string" ? r.language : null,
+    archived: r?.archived === true,
   };
 }
 
@@ -81,7 +96,14 @@ async function listRepos(
         warnings.push(`${path} returned ${res.status}`);
         break;
       }
-      const batch = (await res.json()) as GhRepoListItem[];
+      const parsed = (await res.json()) as unknown;
+      // A 200 with an error body is possible: GitHub returns
+      // {"message": "Bad credentials"} with a 200 on some endpoints.
+      if (!Array.isArray(parsed)) {
+        warnings.push(`${path} returned a non-array body`);
+        break;
+      }
+      const batch = parsed as GhRepoListItem[];
       out.push(...batch);
       if (batch.length < 100) break;
     } catch (e) {
@@ -109,7 +131,8 @@ export async function listAccessibleRepos(token: string): Promise<RepoListing> {
       cache: "no-store",
     });
     if (res.ok) {
-      login = ((await res.json()) as { login: string }).login;
+      const body = (await res.json()) as { login?: unknown };
+      login = typeof body?.login === "string" ? body.login : "";
     }
   } catch {
     warnings.push("Could not resolve the token's owner.");
@@ -120,12 +143,13 @@ export async function listAccessibleRepos(token: string): Promise<RepoListing> {
 
   for (const r of all) {
     const summary = toSummary(r);
-    if (login && r.owner.login.toLowerCase() === login.toLowerCase()) {
+    const ownerLogin = summary.owner;
+    if (login && ownerLogin.toLowerCase() === login.toLowerCase()) {
       personal.push(summary);
     } else {
-      const list = byOrg.get(r.owner.login) ?? [];
+      const list = byOrg.get(ownerLogin) ?? [];
       list.push(summary);
-      byOrg.set(r.owner.login, list);
+      byOrg.set(ownerLogin, list);
     }
   }
 

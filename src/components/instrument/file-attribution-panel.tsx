@@ -38,6 +38,13 @@ export function FileAttributionPanel({
   const mixed = files.filter((f) => f.score >= 0.3 && f.score < 0.6);
   const human = files.filter((f) => f.score < 0.3);
 
+  // An empty file list divided by zero and rendered NaN into the bar widths.
+  const total = files.length;
+  const shareOf = (n: number) => (total > 0 ? (n / total) * 100 : 0);
+  const pct = (n: number) => (Number.isFinite(n) ? (n * 100).toFixed(0) : "0");
+  // Raw counts rendered into JSX bypass formatInt, so a NaN reached the
+  // table as "NaN/NaN". Guard them the same way.
+  const count = (n: number) => (Number.isFinite(n) && n >= 0 ? String(Math.round(n)) : "\u2014");
   const shown = showAll ? files : files.slice(0, 24);
 
   return (
@@ -64,9 +71,9 @@ export function FileAttributionPanel({
 
       {/* Three-way split */}
       <div className="mt-4 flex h-[6px] w-full overflow-hidden rounded-[1px] bg-rule">
-        <div style={{ width: `${(machine.length / files.length) * 100}%`, background: "var(--machine)" }} />
-        <div style={{ width: `${(mixed.length / files.length) * 100}%`, background: "var(--mixed, #a16207)" }} />
-        <div style={{ width: `${(human.length / files.length) * 100}%`, background: "var(--human)" }} />
+        <div style={{ width: `${shareOf(machine.length)}%`, background: "var(--machine)" }} />
+        <div style={{ width: `${shareOf(mixed.length)}%`, background: "var(--mixed, #a16207)" }} />
+        <div style={{ width: `${shareOf(human.length)}%`, background: "var(--human)" }} />
       </div>
       <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 font-mono text-[10px] text-ink-2">
         <span><span className="mr-1.5 inline-block h-[6px] w-[6px] rounded-full align-middle" style={{ background: "var(--machine)" }} />machine {machine.length}</span>
@@ -91,9 +98,9 @@ export function FileAttributionPanel({
               <tr key={d.dir} className="rule-t">
                 <td className="py-1.5 text-ink truncate max-w-[280px]" title={d.dir}>{d.dir}</td>
                 <td className="py-1.5 text-right tnum" style={{ color: d.score >= 0.6 ? "var(--machine)" : undefined }}>
-                  {(d.score * 100).toFixed(0)}%
+                  {pct(d.score)}%
                 </td>
-                <td className="py-1.5 text-right tnum text-ink-3">{d.machineFiles}/{d.files}</td>
+                <td className="py-1.5 text-right tnum text-ink-3">{count(d.machineFiles)}/{count(d.files)}</td>
                 <td className="py-1.5 text-right tnum text-ink-4">{formatInt(d.lines)}</td>
               </tr>
             ))}
@@ -120,10 +127,10 @@ export function FileAttributionPanel({
                   {f.path}
                 </td>
                 <td className="py-1.5 text-right tnum" style={{ color: f.score >= 0.6 ? "var(--machine)" : undefined }}>
-                  {(f.score * 100).toFixed(0)}%
+                  {pct(f.score)}%
                 </td>
                 <td className="py-1.5 text-right tnum text-ink-3">{formatInt(f.lines)}</td>
-                <td className="py-1.5 text-right tnum text-ink-4">{f.commits}</td>
+                <td className="py-1.5 text-right tnum text-ink-4">{count(f.commits)}</td>
               </tr>
             ))}
           </tbody>

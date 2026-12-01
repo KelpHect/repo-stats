@@ -20,18 +20,30 @@ interface TimelinePanelProps {
  */
 export function TimelinePanel({ timeline }: TimelinePanelProps) {
   const { periods, takeoverIndex, takeoverAt, before, after } = timeline;
-  const max = Math.max(...periods.map((p) => p.share), 0.01);
+  // An empty period list made Math.max() return -Infinity, and a NaN share
+  // made the bar width NaN. An invalid takeoverAt rendered "Invalid Date".
+  const max = Math.max(
+    ...periods.map((p) => (Number.isFinite(p.share) ? p.share : 0)),
+    0.01,
+  );
+  const safeShare = (n: number) => (Number.isFinite(n) ? n : 0);
+  const takeoverLabel = (() => {
+    if (!takeoverAt) return null;
+    const d = new Date(takeoverAt);
+    if (Number.isNaN(d.getTime())) return null;
+    return d.toLocaleDateString("en-GB", { month: "short", year: "numeric" });
+  })();
 
   return (
     <div className="w-full">
-      {takeoverIndex !== null && takeoverAt ? (
+      {takeoverIndex !== null && takeoverLabel ? (
         <div className="flex items-baseline gap-2.5 flex-wrap">
           <span className="font-mono text-[11px] text-ink-2">Taken over</span>
           <span
             className="font-mono tnum leading-none text-ink"
             style={{ fontSize: "clamp(1.4rem, 2.6vw, 1.9rem)" }}
           >
-            {new Date(takeoverAt).toLocaleDateString("en-GB", { month: "short", year: "numeric" })}
+            {takeoverLabel}
           </span>
           <span className="font-mono text-[11px] text-ink-3">
             {((before ?? 0) * 100).toFixed(0)}% before, {((after ?? 0) * 100).toFixed(0)}% after
@@ -62,7 +74,7 @@ export function TimelinePanel({ timeline }: TimelinePanelProps) {
       <div className="mt-5 space-y-1">
         {periods.map((p) => {
           const isTakeover = takeoverIndex !== null && p.index - 1 >= takeoverIndex;
-          const width = (p.share / max) * 100;
+          const width = (safeShare(p.share) / max) * 100;
           return (
             <div key={p.index} className="flex items-center gap-2.5">
               <span className="font-mono text-[10px] text-ink-4 w-[52px] shrink-0 tnum">
@@ -79,7 +91,7 @@ export function TimelinePanel({ timeline }: TimelinePanelProps) {
                 />
               </div>
               <span className="font-mono text-[10px] tnum text-ink-2 w-[34px] text-right shrink-0">
-                {(p.share * 100).toFixed(0)}%
+                {(safeShare(p.share) * 100).toFixed(0)}%
               </span>
               <span className="font-mono text-[10px] text-ink-4 w-[44px] text-right shrink-0">
                 {p.commits}c

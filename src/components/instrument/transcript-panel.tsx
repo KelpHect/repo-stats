@@ -33,12 +33,21 @@ export function TranscriptPanel({ summary, note }: TranscriptPanelProps) {
     );
   }
 
-  const totalTurns = summary.models.reduce((a, m) => a + m.turns, 0);
+  // Fuzzing the panel with NaN turns rendered the literal string "NaN" into
+  // the page, and React warned "Received NaN for the children attribute".
+  // The formatters guard their own input, but these divisions bypass them.
+  const totalTurns = summary.models.reduce(
+    (a, m) => a + (Number.isFinite(m.turns) && m.turns > 0 ? m.turns : 0),
+    0,
+  );
+  const pctOf = (n: number) =>
+    totalTurns > 0 && Number.isFinite(n) ? ((n / totalTurns) * 100).toFixed(0) : "0";
 
   // Vendor rollup, so the reader sees "Anthropic 99%" before the model list.
   const byVendor = new Map<string, number>();
   for (const m of summary.models) {
-    byVendor.set(m.vendor, (byVendor.get(m.vendor) ?? 0) + m.turns);
+    const turns = Number.isFinite(m.turns) && m.turns > 0 ? m.turns : 0;
+    byVendor.set(m.vendor, (byVendor.get(m.vendor) ?? 0) + turns);
   }
   const vendors = [...byVendor.entries()].sort((a, b) => b[1] - a[1]);
 
@@ -71,7 +80,7 @@ export function TranscriptPanel({ summary, note }: TranscriptPanelProps) {
             <div
               key={vendor}
               style={{
-                width: `${(turns / totalTurns) * 100}%`,
+                width: `${totalTurns > 0 ? (turns / totalTurns) * 100 : 0}%`,
                 backgroundColor: VENDOR_COLOR[i % VENDOR_COLOR.length],
               }}
               title={`${vendor}: ${turns} turns`}
@@ -87,7 +96,7 @@ export function TranscriptPanel({ summary, note }: TranscriptPanelProps) {
               />
               {vendor}{" "}
               <span className="text-ink-4">
-                {((turns / totalTurns) * 100).toFixed(0)}%
+                {pctOf(turns)}%
               </span>
             </span>
           ))}
@@ -111,7 +120,7 @@ export function TranscriptPanel({ summary, note }: TranscriptPanelProps) {
                 {formatInt(m.turns)}
               </td>
               <td className="py-1.5 text-right tnum text-ink-3">
-                {((m.turns / totalTurns) * 100).toFixed(0)}%
+                {pctOf(m.turns)}%
               </td>
             </tr>
           ))}

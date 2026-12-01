@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import type { WeekActivity } from "@/lib/github/fetch";
+import type { DayActivity, WeekActivity } from "@/lib/github/fetch";
 import { formatDate, formatInt } from "@/lib/format";
 
 interface ActivityGridProps {
@@ -42,7 +42,12 @@ export function ActivityGrid({ weeks }: ActivityGridProps) {
     aiCount: number;
   } | null>(null);
 
-  const max = Math.max(1, ...weeks.flatMap((w) => w.days.map((d) => d.count)));
+  // A week with no days array threw on .map; a NaN count made max NaN and
+  // every cell's intensity NaN.
+  const daysOf = (w: { days?: unknown }): DayActivity[] =>
+    Array.isArray(w.days) ? (w.days as DayActivity[]) : [];
+  const num = (n: unknown) => (typeof n === "number" && Number.isFinite(n) ? n : 0);
+  const max = Math.max(1, ...weeks.flatMap((w) => daysOf(w).map((d) => num(d.count))));
 
   const level = (count: number): number => {
     if (count === 0) return 0;
@@ -135,8 +140,10 @@ export function ActivityGrid({ weeks }: ActivityGridProps) {
                   className="flex flex-col"
                   style={{ gap: "var(--cell-gap)" }}
                 >
-                  {week.days.map((day) => {
-                    const lvl = level(day.count);
+                  {daysOf(week).map((day) => {
+                    const count = num(day.count);
+                    const aiCount = num(day.aiCount);
+                    const lvl = level(count);
                     return (
                       <button
                         key={day.date}
@@ -152,8 +159,8 @@ export function ActivityGrid({ weeks }: ActivityGridProps) {
                         onMouseEnter={() =>
                           setHover({
                             date: day.date,
-                            count: day.count,
-                            aiCount: day.aiCount,
+                            count,
+                            aiCount,
                           })
                         }
                         onMouseLeave={() => setHover(null)}
@@ -165,11 +172,11 @@ export function ActivityGrid({ weeks }: ActivityGridProps) {
                           })
                         }
                         onBlur={() => setHover(null)}
-                        aria-label={`${formatDate(day.date)}: ${day.count} commits${
-                          day.aiCount > 0 ? `, ${day.aiCount} declared AI` : ""
+                        aria-label={`${formatDate(day.date)}: ${count} commits${
+                          aiCount > 0 ? `, ${aiCount} declared AI` : ""
                         }`}
                       >
-                        {day.aiCount > 0 && (
+                        {aiCount > 0 && (
                           <span
                             aria-hidden
                             className="absolute"

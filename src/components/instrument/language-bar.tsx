@@ -44,7 +44,9 @@ export function LanguageBar({ languages, totalLoc }: LanguageBarProps) {
             key={lang.name}
             className="h-full transition-opacity duration-150"
             style={{
-              width: `${Math.max(lang.share * 100, 0.6)}%`,
+              // A NaN share made the width NaN, which React drops silently
+              // but which also broke the tooltip percentage.
+              width: `${Math.max((Number.isFinite(lang.share) ? lang.share : 0) * 100, 0.6)}%`,
               background: lang.color,
               opacity: active && active !== lang.name ? 0.35 : 1,
               transitionTimingFunction: "var(--ease-out-strong)",

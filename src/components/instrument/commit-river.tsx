@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import type { WeekActivity } from "@/lib/github/fetch";
+import type { DayActivity, WeekActivity } from "@/lib/github/fetch";
 import { formatDate, formatInt } from "@/lib/format";
 
 interface CommitRiverProps {
@@ -20,15 +20,23 @@ interface CommitRiverProps {
  *
  * The only motion is the one page-load draw, left to right, once.
  */
+// A week with no days array, or with a non-finite count, threw or rendered
+// NaN. Both are reachable from a malformed activity response, so the guards
+// live at module scope where every read can use them.
+const daysOf = (w: { days?: unknown }): DayActivity[] =>
+  Array.isArray(w.days) ? (w.days as DayActivity[]) : [];
+const num = (n: unknown) => (typeof n === "number" && Number.isFinite(n) ? n : 0);
+
 export function CommitRiver({ weeks, totalCommits }: CommitRiverProps) {
   const [hoverIndex, setHoverIndex] = useState<number | null>(null);
 
   const { max, bars } = useMemo(() => {
+    // A week with no days array, or with a non-finite count, threw or
     const human = weeks.map((w) =>
-      w.days.reduce((acc, d) => acc + (d.count - d.aiCount), 0),
+      daysOf(w).reduce((acc, d) => acc + (num(d.count) - num(d.aiCount)), 0),
     );
-    const ai = weeks.map((w) => w.days.reduce((acc, d) => acc + d.aiCount, 0));
-    const totals = weeks.map((w) => w.total);
+    const ai = weeks.map((w) => daysOf(w).reduce((acc, d) => acc + num(d.aiCount), 0));
+    const totals = weeks.map((w) => num(w.total));
     const maxVal = Math.max(1, ...totals);
 
     const W = 1000;
@@ -56,7 +64,7 @@ export function CommitRiver({ weeks, totalCommits }: CommitRiverProps) {
   }, [weeks]);
 
   const active = hoverIndex !== null ? weeks[hoverIndex] : null;
-  const activeAi = active ? active.days.reduce((a, d) => a + d.aiCount, 0) : 0;
+  const activeAi = active ? daysOf(active).reduce((acc, d) => acc + num(d.aiCount), 0) : 0;
 
   const H = 132;
   const W = 1000;

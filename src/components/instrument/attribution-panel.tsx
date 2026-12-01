@@ -31,17 +31,41 @@ export function AttributionPanel({ result }: AttributionPanelProps) {
   // The bar's two segments. Kept simple: this is a split, not a spectrum.
   const aiWidth = Math.max(0, Math.min(100, pct));
 
+  // A share computed from a handful of commits is not a measurement. The
+  // engine says so in its caveats, but a reader skims the headline and not the
+  // caveats, so the headline itself has to be honest. Measured case: the
+  // anonymous API path caps at 30 commits, and django/django's newest 30
+  // commits produced a confident-looking 35% for a repository that is 0%
+  // across twelve years when sampled properly.
+  const thinSample = result.totals.analysed < 50;
+
   return (
     <div className="w-full">
       {/* Headline */}
       <div className="flex items-baseline gap-2.5 flex-wrap">
-        <span
-          className="font-mono tnum leading-none text-ink"
-          style={{ fontSize: "clamp(2rem, 4vw, 2.75rem)" }}
-        >
-          {formatPercentInt(result.share)}
-        </span>
-        <span className="font-mono text-[11px] text-ink-3">of lines</span>
+        {thinSample ? (
+          <>
+            <span
+              className="font-mono leading-none text-ink-3"
+              style={{ fontSize: "clamp(1.3rem, 2.4vw, 1.7rem)" }}
+            >
+              too little history
+            </span>
+            <span className="font-mono text-[11px] text-ink-4">
+              {formatInt(result.totals.analysed)} commits analysed
+            </span>
+          </>
+        ) : (
+          <>
+            <span
+              className="font-mono tnum leading-none text-ink"
+              style={{ fontSize: "clamp(2rem, 4vw, 2.75rem)" }}
+            >
+              {formatPercentInt(result.share)}
+            </span>
+            <span className="font-mono text-[11px] text-ink-3">of lines</span>
+          </>
+        )}
         <span
           className="font-mono text-[10px] px-1.5 py-0.5 ml-1"
           style={{
@@ -53,6 +77,15 @@ export function AttributionPanel({ result }: AttributionPanelProps) {
           {result.confidence} confidence
         </span>
       </div>
+
+      {thinSample && (
+        <p className="mt-2 font-mono text-[10px] leading-relaxed text-ink-3 max-w-[56ch]">
+          A share computed from {formatInt(result.totals.analysed)} commits is not
+          a measurement. Connect a GitHub token to raise the window to 300
+          commits, or switch on the timeline below, which samples across the
+          repository&apos;s whole history.
+        </p>
+      )}
 
       <p className="mt-1.5 text-[12px] leading-relaxed text-ink-2 max-w-[52ch]">
         {aiLines > 0 ? (

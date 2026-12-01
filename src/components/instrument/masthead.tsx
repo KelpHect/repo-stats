@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import type { RepoMeta } from "@/lib/github/fetch";
-import { formatCompact, formatDate, formatRelative } from "@/lib/format";
+import { formatCompact, formatDate, formatInt, formatRelative } from "@/lib/format";
 
 interface MastheadProps {
   meta: RepoMeta;
@@ -77,7 +77,7 @@ export function Masthead({ meta, mode, fetchedAt, commitCount, connect }: Masthe
             </span>
             <span className="text-rule-strong">/</span>
             <span>
-              <span className="text-ink">{commitCount.toLocaleString("en-US")}</span> commits
+              <span className="text-ink">{formatInt(commitCount)}</span> commits
               analysed
             </span>
             <span className="text-rule-strong">/</span>

@@ -222,14 +222,25 @@ const FALLBACK_COLORS = [
 ];
 
 export function estimateLoc(language: string, bytes: number): number {
+  // GitHub can return null or a negative byte count for a malformed
+  // response, and NaN / bpl is NaN. Found by fuzzing every mapper with the
+  // shapes the API can actually produce.
+  if (typeof bytes !== "number" || !Number.isFinite(bytes) || bytes <= 0) return 0;
   const bpl = BYTES_PER_LINE[language] ?? DEFAULT_BYTES_PER_LINE;
-  return Math.round(bytes / bpl);
+  const lines = Math.round(bytes / bpl);
+  return Number.isFinite(lines) && lines > 0 ? lines : 0;
 }
 
 export function languageColor(language: string, index: number): string {
-  return LANGUAGE_COLORS[language] ?? FALLBACK_COLORS[index % FALLBACK_COLORS.length];
+  const named = LANGUAGE_COLORS[language];
+  if (named) return named;
+  // A negative index wraps to a negative modulo: -1 % 6 is -1, so
+  // FALLBACK_COLORS[-1] is undefined and the caller gets undefined where it
+  // expects a colour string.
+  const n = FALLBACK_COLORS.length;
+  const i = Number.isFinite(index) ? Math.abs(Math.trunc(index)) % n : 0;
+  return FALLBACK_COLORS[i];
 }
-
 const GH_API = "https://api.github.com";
 
 function headers(token?: string): HeadersInit {

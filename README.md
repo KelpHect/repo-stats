@@ -3,7 +3,7 @@
 Read a repository the way an instrument reads a signal: activity over time,
 lines of code by language, and how much of the work a machine wrote.
 
-**[repo-stats-sooty.vercel.app](https://repo-stats-sooty.vercel.app)**
+**[repo.rusticstack.com](https://repo.rusticstack.com)**
 
 ---
 
@@ -49,7 +49,6 @@ refactors, releases and vendored drops look identical.
 | Paste velocity | Gate. Lines per second against the same author's previous commit. |
 | Deletion void | Corroborates. Code written in place carries revisions. |
 | Message terseness | Corroborates. Characters of message per order of magnitude of change. |
-| Whole-project burst | Corroborates. Files touched in one commit. |
 | History compression | Repository-level. Output against real repository age. |
 | AI tool config | Floor only. Verified config paths raise a minimum. |
 
@@ -65,36 +64,60 @@ while having nothing to do with authorship:
 Output is line-weighted with a per-commit cap, so one enormous commit cannot
 outvote the rest of the history.
 
+### Signals that were measured and removed
+
+Five signals were built, tested against real repositories, and deleted. They
+are listed here because each one looks reasonable and none of them works.
+
+| Signal | Why it failed |
+|---|---|
+| Whole-project burst (files touched) | Human p50 is 1-4 files, AI p50 is 4. Human 2-43% of commits touch 10+, AI 10%. Overlapping. |
+| File revision (how often a file is edited) | Human repos span 4%-96% of files touched once. AI sits inside that range. |
+| Message uniformity | nodejs/node scored 1.00, identical to AI. |
+| Output consistency (IQR of commit sizes) | Human 4.6, AI 4.0. |
+| Style discontinuity (stylometry over time) | AI repos 0.267, human repos split at an arbitrary pre-LLM date 0.293. AI scored *lower*. |
+
+The pattern is consistent: signals about **how much code arrived at once**
+work. Signals about **shape or style** do not, because human and machine
+output overlap almost completely on those axes.
+
 ## Calibration
 
 Tested against real repositories, not invented cases.
 
-| Repository | Expected | Reads |
-|---|---|---|
-| rust-lang/rust | human | 35% |
-| jquery/jquery | human | 17% |
-| nodejs/node | human | 15% |
-| lodash/lodash | human | 13% |
-| torvalds/linux | human | 11% |
-| sindresorhus/got | human | 10% |
-| chalk/chalk | human | 7% |
-| expressjs/express | human | 18% |
-| **ifilex/retrocraft** | **AI** | **96%** |
+Two ground-truth sets, both large enough to mean something.
 
-Human mean **15.8%**, maximum 35%. These are enforced as regression assertions:
-if the human mean rises above 25%, or the known-AI repository drops below 85%,
-the test fails.
+**Human** — commits made before 2022-06-01, when no LLM coding assistant
+existed. That is a fact about what software existed, not an opinion about
+style. Found by walking back through history with REST `until=`.
+
+**AI** — repositories that commit an agent workspace or chat history
+(`.specstory/history`, `.claude/agents`, `.cursor/rules`, `CLAUDE.md`),
+found by GitHub code search. By construction those were written with an
+assistant.
+
+| Set | n | mean | median | p90 | max |
+|---|---|---|---|---|---|
+| Human (pre-2022) | 68 | **5.1%** | 3.0% | 12.0% | 22.0% |
+| AI (committed workspace) | 107 | **96.0%** | 100% | 100% | — |
+
+`median(AI) - p90(human) = 88 points`. Seven assertions enforce the
+separation, so a change that narrows it fails the build.
 
 ```bash
-npx tsx .ground-truth/calibrate.mjs      # 12 unit assertions
-npx tsx .ground-truth/calibrate-real.mjs # 3 real-repository assertions
+npx tsx .ground-truth/calibrate.mjs            # 12 unit assertions
+npx tsx .ground-truth/eval-two-sided.mjs       # 7 separation assertions
+npx tsx .ground-truth/test-file-attr-assert.mjs # 6 per-file assertions
+npx tsx .ground-truth/test-timeline-assert.mjs  # 4 timeline assertions
+npx tsx .ground-truth/test-scaffold.mjs         # 6 scaffold assertions
 ```
 
 ### Where it is wrong
 
 - **A human pasting their own code** produces the same arithmetic as generation.
 - **AI used in small increments** (accepting a 20-line suggestion) never fires
-  the velocity signal. This is the largest blind spot.
+  the velocity signal. This is the largest blind spot. Per-file attribution and
+  the timeline narrow it, but neither closes it.
 - **Squashed history** has the same shape as a generated one.
 - **Generated code that was then heavily edited** scores lower than it should.
 
@@ -113,12 +136,51 @@ per request. 300 commits is 3 requests. Measured: **6.2s → 86ms**.
 GraphQL requires a token, so anonymous reads fall back to REST with a 30-commit
 cap and say so.
 
+## Four readings, in increasing order of trustworthiness
+
+The app answers "how much AI" four ways. They are not redundant: each one
+covers a case the others cannot.
+
+**1. The estimate.** Share of lines that arrived in machine-shaped commits.
+Works on any repository. Inferred from arithmetic, so it can be wrong, and the
+page says so when the sample is thin.
+
+**2. Per-file attribution.** Which files, not just how many lines. Opt-in,
+because it costs one REST call per commit (~8s for 100 commits). A file's
+score is the max of its own commit history and the repository prior, discounted
+by how much history it has: a file with one tiny commit leans on the prior, a
+substantial file can argue its way down. Measured: 57-point separation between
+a known-AI repository and a known-human one at the file level.
+
+**3. The timeline.** Authorship across the whole history, not one window. Six
+periods sampled at evenly spaced points across the repository's real age, each
+scored the same way the repository is. Detects takeovers: "human until March
+2025, then machine". The first period is never a takeover, because a scaffold
+import is not an adoption.
+
+**4. Model attribution.** The only reading that is evidence rather than
+inference. A committed SpecStory transcript names the model on every agent
+turn, so this counts rather than estimates:
+
+```
+claude-opus-4-20250514       254 turns   Anthropic
+claude-sonnet-4-5-20250929   109 turns   Anthropic
+gpt-4.1                        8 turns   OpenAI
+```
+
+`vendorFor` maps 17 vendors including DeepSeek, Qwen, Kimi, GLM, Ernie,
+MiniMax and Doubao, so Chinese coding models are attributed rather than
+lumped into "unknown".
+
 ## Features
 
 - 53-week commit river, with machine-authored work capped in amber
 - Contribution grid with per-day authorship
 - Language composition, bytes exact and lines estimated
 - Authorship figure with every commit and signal inspectable
+- Per-file and per-directory attribution, opt-in
+- Timeline across the repository's whole history, opt-in
+- Model attribution from committed chat transcripts, when present
 - Author rollup with profile pictures
 - GitHub OAuth, personal access tokens, or anonymous public reads
 - Twelve readings with interpretation, not just numbers
